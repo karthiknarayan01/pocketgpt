@@ -34,3 +34,13 @@ def test_rejects_non_positive_temperature():
     model = BigramLanguageModel(vocab_size=4, embedding_dim=4)
     with pytest.raises(ValueError):
         generate(model, torch.tensor([[0]]), 1, temperature=0.0)
+
+
+def test_prompt_longer_than_the_context_is_cut_to_the_last_tokens():
+    from tinylm.attention_lm import AttentionLanguageModel
+
+    model = AttentionLanguageModel(vocab_size=20, embedding_dim=8, head_size=8, context_length=4)
+    prompt = torch.randint(0, 20, (1, 10))
+    out = generate(model, prompt, max_new_tokens=6, context_length=4)
+    assert out.shape == (1, 16)
+    assert torch.equal(out[:, :10], prompt)
