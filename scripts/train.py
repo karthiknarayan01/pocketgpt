@@ -1,7 +1,7 @@
-"""Train the bigram model on a text file and print a sample.
+"""Train a model on a text file, score it on the whole validation set, and print a sample.
 
-    python scripts/train_bigram.py --data path/to/corpus.txt
-    python scripts/train_bigram.py --data train.txt --val-data dev.txt
+    python scripts/train.py --model bigram --data path/to/corpus.txt
+    python scripts/train.py --model attention --data train.txt --val-data dev.txt
 """
 
 from __future__ import annotations
@@ -11,7 +11,9 @@ import math
 import time
 
 import torch
+from torch import nn
 
+from tinylm.attention_lm import AttentionLanguageModel
 from tinylm.bigram import BigramLanguageModel
 from tinylm.data import load_token_ids, sample_batch, split_train_val
 from tinylm.generate import generate
@@ -28,35 +30,38 @@ def main() -> None:
     train_ids, val_ids = load_splits(args, tokenizer)
     print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
 
-    model = BigramLanguageModel(tokenizer.vocab_size, args.embedding_dim).to(device)
-    print(f"parameters: {sum(p.numel() for p in model.parameters()):,}")
+    model = build_model(args, tokenizer.vocab_size).to(device)
+    print(f"model: {args.model}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
 
     started = time.perf_counter()
     train(model, train_ids, val_ids, args, device)
     print(f"training time: {time.perf_counter() - started:.1f} s on {device}")
 
-    final = evaluate_every_position(model, val_ids, device)
-    print(f"full validation set: loss {final['loss']:.3f}  accuracy {final['accuracy']:.1%}")
+    for name, ids in (("train", train_ids), ("validation", val_ids)):
+        result = evaluate_every_position(model, ids, device, args.context_length)
+        print(f"full {name} set: loss {result['loss']:.3f}  accuracy {result['accuracy']:.1%}")
 
     prompt = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
-    out = generate(model, prompt, args.sample_tokens, temperature=args.temperature)
+    out = generate(model, prompt, args.sample_tokens, temperature=args.temperature, context_length=args.context_length)
     print("--- sample ---")
     print(tokenizer.decode(out[0].tolist()))
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--model", choices=["bigram", "attention"], default="attention")
     parser.add_argument("--data", required=True, help="UTF-8 text file to train on")
     parser.add_argument(
         "--val-data",
         help="separate UTF-8 text file to validate on. Without it, the last --val-fraction of --data is used.",
     )
-    parser.add_argument("--steps", type=int, default=3000)
+    parser.add_argument("--steps", type=int, default=5000)
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--context-length", type=int, default=64)
     parser.add_argument("--embedding-dim", type=int, default=64)
-    parser.add_argument("--lr", type=float, default=1e-2)
+    parser.add_argument("--head-size", type=int, default=64)
+    parser.add_argument("--lr", type=float, default=3e-3)
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--eval-interval", type=int, default=500)
     parser.add_argument("--eval-batches", type=int, default=50)
@@ -88,8 +93,15 @@ def load_splits(args: argparse.Namespace, tokenizer: ByteTokenizer) -> tuple[tor
     return token_ids, load_token_ids(args.val_data, tokenizer)
 
 
+def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
+    """Create the model named by --model."""
+    if args.model == "bigram":
+        return BigramLanguageModel(vocab_size, args.embedding_dim)
+    return AttentionLanguageModel(vocab_size, args.embedding_dim, args.head_size, args.context_length)
+
+
 def train(
-    model: BigramLanguageModel,
+    model: nn.Module,
     train_ids: torch.Tensor,
     val_ids: torch.Tensor,
     args: argparse.Namespace,
@@ -126,7 +138,7 @@ def train(
 
 @torch.no_grad()
 def estimate_loss(
-    model: BigramLanguageModel,
+    model: nn.Module,
     train_ids: torch.Tensor,
     val_ids: torch.Tensor,
     args: argparse.Namespace,
@@ -159,28 +171,47 @@ def estimate_loss(
 
 @torch.no_grad()
 def evaluate_every_position(
-    model: BigramLanguageModel, ids: torch.Tensor, device: torch.device, chunk_size: int = 1_000_000
+    model: nn.Module,
+    ids: torch.Tensor,
+    device: torch.device,
+    context_length: int,
+    windows_per_batch: int = 256,
 ) -> dict[str, float]:
     """Loss and accuracy over every next-token prediction in `ids`, not a random sample.
 
     This is the number we report. A text of N tokens has N - 1 predictions
-    to score. We feed it in chunks so the (chunk, 256) score matrix fits in
-    memory. Each chunk ends one token early because its last token has no
-    next token inside the chunk. The next chunk starts on that token, so no
-    prediction is skipped or scored twice.
+    to score. We cut the text into windows of `context_length` inputs that
+    sit back to back, the same way training windows are built:
 
-    This only works for a model whose guess depends on the current token
-    alone. A model that reads earlier tokens would need its full context at
-    every chunk boundary.
+        x:  ids[0 : T]      ids[T : 2T]       ...
+        y:  ids[1 : T+1]    ids[T+1 : 2T+1]   ...
+
+    Every prediction is scored exactly once. Inside a window, position i can
+    only look back at the i tokens before it in that same window. So the
+    first prediction of each window gets no earlier context and the last one
+    gets T - 1 tokens. That matches what the model sees during training. For
+    the bigram model the context doesn't matter at all.
+
+    Whatever is left after the last full window is scored as one shorter
+    window.
     """
     model.eval()
+    total = len(ids) - 1
+    full_windows = total // context_length
+    covered = full_windows * context_length
+    x_all = ids[:covered].view(full_windows, context_length)
+    y_all = ids[1 : covered + 1].view(full_windows, context_length)
+    batches = [
+        (x_all[i : i + windows_per_batch], y_all[i : i + windows_per_batch])
+        for i in range(0, full_windows, windows_per_batch)
+    ]
+    if covered < total:
+        batches.append((ids[covered:total][None, :], ids[covered + 1 :][None, :]))
+
     total_loss = 0.0
     total_correct = 0
-    total = len(ids) - 1
-    for start in range(0, total, chunk_size):
-        x = ids[start : start + chunk_size][None, :].to(device)
-        y = ids[start + 1 : start + chunk_size + 1][None, :].to(device)
-        x = x[:, : y.shape[1]]
+    for x, y in batches:
+        x, y = x.to(device), y.to(device)
         logits, loss = model(x, y)
         total_loss += loss.item() * y.numel()
         total_correct += (logits.argmax(dim=-1) == y).sum().item()

@@ -1,0 +1,72 @@
+import math
+
+import torch
+
+from tinylm.attention_lm import AttentionLanguageModel
+
+
+def make_model(**overrides):
+    torch.manual_seed(0)
+    settings = {"vocab_size": 256, "embedding_dim": 32, "head_size": 32, "context_length": 16}
+    settings.update(overrides)
+    return AttentionLanguageModel(**settings)
+
+
+def test_output_shapes():
+    model = make_model()
+    logits, loss = model(torch.randint(0, 256, (4, 16)))
+    assert logits.shape == (4, 16, 256)
+    assert loss is None
+
+
+def test_initial_loss_is_close_to_uniform_guess():
+    model = make_model()
+    ids = torch.randint(0, 256, (16, 16))
+    targets = torch.randint(0, 256, (16, 16))
+    _, loss = model(ids, targets)
+    assert abs(loss.item() - math.log(256)) < 0.01
+
+
+def test_starting_scores_have_variance_close_to_one():
+    # If the starting scores were all near zero, every row of weights would
+    # be a flat average and the head could get stuck. See _init_weights.
+    model = make_model(embedding_dim=64, head_size=64, context_length=64)
+    x = model.token_embedding(torch.randint(0, 256, (32, 64)))
+    q, k = model.attention.query(x), model.attention.key(x)
+    scores = q @ k.transpose(-2, -1) / 64**0.5
+    assert 0.7 < scores.var().item() < 1.3
+
+
+def test_prediction_can_depend_on_earlier_tokens():
+    # This is what the bigram model could not do: same last token, different
+    # history, different prediction.
+    model = make_model(vocab_size=10, embedding_dim=8, head_size=8)
+    with torch.no_grad():
+        for p in model.parameters():
+            p.normal_(0, 1)
+    a, _ = model(torch.tensor([[1, 2, 3, 4]]))
+    b, _ = model(torch.tensor([[9, 9, 9, 4]]))
+    assert not torch.allclose(a[0, -1], b[0, -1])
+
+
+def test_learns_a_pattern_that_needs_the_earlier_token():
+    # Sequences look like [a, 0, a, 0, ...] for a random a. After a 0 the
+    # right answer is whatever came two steps back, and a bigram model can't
+    # know that: after 0 it can only guess. Attention can look back and copy it.
+    torch.manual_seed(0)
+    model = make_model(vocab_size=8, embedding_dim=16, head_size=16, context_length=8)
+    optimizer = torch.optim.AdamW(model.parameters(), lr=1e-2)
+    for _ in range(400):
+        a = torch.randint(1, 8, (64, 1))
+        seq = torch.cat([a, torch.zeros_like(a)] * 5, dim=1)  # (64, 10)
+        _, loss = model(seq[:, :8], seq[:, 1:9])
+        optimizer.zero_grad()
+        loss.backward()
+        optimizer.step()
+
+    a = torch.arange(1, 8)[:, None]
+    seq = torch.cat([a, torch.zeros_like(a)] * 4, dim=1)
+    logits, _ = model(seq)
+    # Positions 3, 5 and 7 hold a 0, so the next token should be a.
+    for t in (3, 5, 7):
+        assert torch.equal(logits[:, t].argmax(dim=-1), a[:, 0])

@@ -13,11 +13,13 @@ def generate(
     max_new_tokens: int,
     temperature: float = 1.0,
     generator: torch.Generator | None = None,
+    context_length: int | None = None,
 ) -> torch.Tensor:
     """Add `max_new_tokens` sampled tokens to the end of each sequence in `prompt_ids`.
 
     The loop below is all there is to generation:
-        1. Run the model on everything we have so far.
+        1. Run the model on everything we have so far, or on the last
+           `context_length` tokens if the model can't take more than that.
         2. Keep only the scores at the last position. That's the guess for
            the next token.
         3. Turn the scores into probabilities and draw one token with them.
@@ -37,6 +39,9 @@ def generate(
         max_new_tokens: how many tokens to add.
         temperature: must be above 0.
         generator: optional random number generator, for repeatable output.
+        context_length: if set, only the last this-many tokens are fed to
+            the model at each step. The sequence we return still keeps every
+            token.
 
     Returns:
         (B, T0 + max_new_tokens) int64 ids, with the prompt at the front.
@@ -45,7 +50,8 @@ def generate(
         raise ValueError(f"temperature must be > 0, got {temperature}")
     ids = prompt_ids
     for _ in range(max_new_tokens):
-        logits, _ = model(ids)
+        window = ids if context_length is None else ids[:, -context_length:]
+        logits, _ = model(window)
         last_logits = logits[:, -1, :] / temperature  # (B, V)
         probs = torch.softmax(last_logits, dim=-1)
         next_id = torch.multinomial(probs, num_samples=1, generator=generator)  # (B, 1)
