@@ -21,7 +21,7 @@ def test_same_seed_gives_same_text():
 
 
 def test_low_temperature_follows_the_most_likely_token():
-    # Hand-set weights so that token i's top-scoring successor is (i + 1) % 4.
+    # Set the weights by hand so the top pick after token i is (i + 1) % 4.
     model = BigramLanguageModel(vocab_size=4, embedding_dim=4)
     with torch.no_grad():
         model.token_embedding.weight.copy_(torch.eye(4))

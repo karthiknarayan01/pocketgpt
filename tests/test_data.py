@@ -32,7 +32,7 @@ def test_batch_shapes():
 
 
 def test_target_is_input_shifted_by_one():
-    # With ids equal to their positions, "the next token" is just value + 1.
+    # Each id equals its position here, so the next token is just the value plus one.
     x, y = sample_batch(torch.arange(1000), batch_size=8, context_length=16)
     assert torch.equal(y, x + 1)
 

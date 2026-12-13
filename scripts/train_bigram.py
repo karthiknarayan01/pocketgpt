@@ -17,7 +17,7 @@ from tinylm.tokenizer import ByteTokenizer
 
 
 def main() -> None:
-    """Parse arguments, train, then print a sample from the trained model."""
+    """Read the arguments, train the model, then print a sample from it."""
     args = parse_args()
     torch.manual_seed(args.seed)
     device = pick_device()
@@ -58,7 +58,7 @@ def parse_args() -> argparse.Namespace:
 
 
 def pick_device() -> torch.device:
-    """Use a GPU if one is present (CUDA, or Apple's MPS), otherwise the CPU."""
+    """Use a GPU if there is one (CUDA, or MPS on a Mac). Otherwise use the CPU."""
     if torch.cuda.is_available():
         return torch.device("cuda")
     if torch.backends.mps.is_available():
@@ -75,13 +75,15 @@ def train(
 ) -> None:
     """Run `args.steps` steps of gradient descent with AdamW.
 
-    One step:
-        1. sample a batch of windows,
-        2. forward pass -> mean loss over all B*T positions,
-        3. zero the old gradients (PyTorch adds new gradients onto whatever
-           is already stored in .grad, so they must be cleared every step),
-        4. backward pass -> d(loss)/d(parameter) for every parameter,
-        5. optimizer step -> move each parameter against its gradient.
+    Each step does five things:
+        1. Pick a random batch of windows.
+        2. Run the model forward and get the average loss over all B*T
+           positions.
+        3. Clear the old gradients. PyTorch adds new gradients on top of
+           whatever is already in .grad, so we clear them every step.
+        4. Run backward. This gives the gradient of the loss for every
+           weight.
+        5. Let the optimizer move each weight a little against its gradient.
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     for step in range(args.steps + 1):
@@ -105,11 +107,12 @@ def estimate_loss(
     args: argparse.Namespace,
     device: torch.device,
 ) -> dict[str, float]:
-    """Average the loss over `args.eval_batches` random batches of each split.
+    """Average the loss over `args.eval_batches` random batches from each split.
 
-    A single batch's loss is noisy (it depends on which windows were drawn),
-    so the printed number is a mean over many batches. `no_grad` skips
-    building the autograd graph, since nothing here is trained.
+    The loss of one batch jumps around depending on which windows we happened
+    to pick. So we print the average over many batches. `no_grad` tells
+    PyTorch not to keep track of anything for backward, since we aren't
+    training here.
     """
     model.eval()
     result = {}

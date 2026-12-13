@@ -24,5 +24,5 @@ def test_every_id_is_inside_the_vocabulary():
 
 
 def test_decode_tolerates_a_broken_multibyte_character():
-    # First byte of "é" without its second byte, as a half-trained model might produce.
+    # The first byte of "é" with nothing after it. A half-trained model can write this.
     assert ByteTokenizer().decode([104, 195]) == "h�"

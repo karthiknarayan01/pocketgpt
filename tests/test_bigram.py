@@ -53,9 +53,9 @@ def test_loss_gradient_wrt_logits_is_probs_minus_onehot():
 
 
 def test_training_recovers_the_empirical_bigram_table():
-    # Sample a long sequence from a known 4-token Markov chain, train on it,
-    # and check that the model's p(next | current) matches the counted
-    # frequencies: the table that minimises cross-entropy on this data.
+    # Make a long sequence from a known 4-token chain and train on it. Then
+    # check that the model's p(next | current) matches the counts in the
+    # data. Those counts are the best bigram table possible for this data.
     torch.manual_seed(0)
     true_table = torch.tensor(
         [
@@ -85,6 +85,7 @@ def test_training_recovers_the_empirical_bigram_table():
 
     logits, _ = model(torch.arange(4)[None, :])
     learned = torch.softmax(logits[0], dim=-1)
-    # Row 3 never moves to tokens 0 or 1, so their learned probability can
-    # only approach zero, never reach it; the tolerance covers that.
+    # Token 3 is never followed by 0 or 1 in this chain. The model can push
+    # those probabilities close to zero but never all the way. The tolerance
+    # allows for that.
     assert torch.allclose(learned, empirical, atol=0.02)
