@@ -17,6 +17,7 @@ from tinylm.attention_lm import AttentionLanguageModel
 from tinylm.bigram import BigramLanguageModel
 from tinylm.data import load_token_ids, sample_batch, split_train_val
 from tinylm.generate import generate
+from tinylm.positions import POSITION_KINDS
 from tinylm.tokenizer import ByteTokenizer
 
 
@@ -31,7 +32,8 @@ def main() -> None:
     print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
 
     model = build_model(args, tokenizer.vocab_size).to(device)
-    print(f"model: {args.model}   parameters: {sum(p.numel() for p in model.parameters()):,}")
+    label = args.model if args.model == "bigram" else f"{args.model} ({args.position} positions)"
+    print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
 
     started = time.perf_counter()
@@ -61,6 +63,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--context-length", type=int, default=64)
     parser.add_argument("--embedding-dim", type=int, default=64)
     parser.add_argument("--head-size", type=int, default=64)
+    parser.add_argument(
+        "--position", choices=POSITION_KINDS, default="learned", help="how the attention model encodes positions"
+    )
     parser.add_argument("--lr", type=float, default=3e-3)
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--eval-interval", type=int, default=500)
@@ -97,7 +102,9 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
     """Create the model named by --model."""
     if args.model == "bigram":
         return BigramLanguageModel(vocab_size, args.embedding_dim)
-    return AttentionLanguageModel(vocab_size, args.embedding_dim, args.head_size, args.context_length)
+    return AttentionLanguageModel(
+        vocab_size, args.embedding_dim, args.head_size, args.context_length, position=args.position
+    )
 
 
 def train(

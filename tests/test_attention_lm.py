@@ -1,5 +1,6 @@
 import math
 
+import pytest
 import torch
 
 from tinylm.attention_lm import AttentionLanguageModel
@@ -70,3 +71,35 @@ def test_learns_a_pattern_that_needs_the_earlier_token():
     # Positions 3, 5 and 7 hold a 0, so the next token should be a.
     for t in (3, 5, 7):
         assert torch.equal(logits[:, t].argmax(dim=-1), a[:, 0])
+
+
+def test_without_positions_the_order_of_earlier_tokens_does_not_matter():
+    model = make_model(position="none")
+    ids = torch.tensor([[5, 9, 2, 7, 3]])
+    shuffled = torch.tensor([[2, 7, 5, 9, 3]])
+    a, _ = model(ids)
+    b, _ = model(shuffled)
+    assert torch.allclose(a[0, -1], b[0, -1], atol=1e-5)
+
+
+@pytest.mark.parametrize("position", ["learned", "sinusoidal"])
+def test_with_positions_the_order_of_earlier_tokens_matters(position):
+    model = make_model(position=position)
+    if position == "learned":
+        # The table starts tiny. Make it full size so the effect is easy to see.
+        with torch.no_grad():
+            model.position_encoding.table.weight.normal_(0, 1)
+    ids = torch.tensor([[5, 9, 2, 7, 3]])
+    shuffled = torch.tensor([[2, 7, 5, 9, 3]])
+    a, _ = model(ids)
+    b, _ = model(shuffled)
+    assert not torch.allclose(a[0, -1], b[0, -1], atol=1e-5)
+
+
+@pytest.mark.parametrize("position", ["none", "learned", "sinusoidal"])
+def test_initial_loss_is_close_to_uniform_guess_for_every_position_kind(position):
+    # The sine waves make x a little bigger, so the first scores are a little
+    # bigger and the loss starts slightly above ln(256). About 0.015 above.
+    model = make_model(position=position)
+    _, loss = model(torch.randint(0, 256, (16, 16)), torch.randint(0, 256, (16, 16)))
+    assert abs(loss.item() - math.log(256)) < 0.03
