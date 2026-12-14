@@ -36,7 +36,10 @@ def main() -> None:
     label = (
         args.model
         if args.model == "bigram"
-        else f"{args.model} ({args.num_heads} heads, {args.position} positions, feed-forward {args.feed_forward})"
+        else (
+            f"{args.model} ({args.num_heads} heads, {args.position} positions, "
+            f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'})"
+        )
     )
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
@@ -73,6 +76,12 @@ def parse_args() -> argparse.Namespace:
         choices=("off", *ACTIVATIONS),
         default="gelu",
         help="activation of the feed-forward layer after attention, or off to leave the layer out",
+    )
+    parser.add_argument(
+        "--residual",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="add each layer's output to x instead of replacing x (--no-residual turns it off)",
     )
     parser.add_argument(
         "--position", choices=POSITION_KINDS, default="learned", help="how the attention model encodes positions"
@@ -120,6 +129,7 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
         args.context_length,
         position=args.position,
         feed_forward=None if args.feed_forward == "off" else args.feed_forward,
+        residual=args.residual,
     )
 
 

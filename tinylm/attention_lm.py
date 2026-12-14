@@ -5,18 +5,21 @@
         |  plus position_encoding: a (T, C) vector per position (optional)
         v
     x           (B, T, C)
-        |  N causal self-attention heads, then the output projection
+        |  x = x + attention(x)       N heads, then the output projection
         v
-    h           (B, T, C)     position t now carries information from 0..t
-        |  feed-forward layer, on each position separately (optional)
+    x           (B, T, C)     position t now also carries information from 0..t
+        |  x = x + feed_forward(x)    on each position separately (optional)
         v
-    h           (B, T, C)
+    x           (B, T, C)
         |  unembedding: multiply by the (C, V) matrix W
         v
     logits      (B, T, V)
 
 Attention is the only place where positions talk to each other. The
 feed-forward layer then works on what each position collected.
+
+The "x +" parts are residual connections. Each layer adds what it found to x
+instead of replacing x, so the token's own vector is never lost.
 """
 
 from __future__ import annotations
@@ -50,6 +53,8 @@ class AttentionLanguageModel(nn.Module):
             (fixed sine and cosine waves, like the original transformer).
         feed_forward: the feed-forward layer's activation: "gelu", "relu" or
             "linear" (no activation). None leaves the layer out entirely.
+        residual: if True, attention and the feed-forward layer add their
+            output to x. If False, each one replaces x with its output.
     """
 
     def __init__(
@@ -60,10 +65,12 @@ class AttentionLanguageModel(nn.Module):
         context_length: int,
         position: str = "learned",
         feed_forward: str | None = "gelu",
+        residual: bool = True,
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
         self.context_length = context_length
+        self.residual = residual
         self.token_embedding = nn.Embedding(vocab_size, embedding_dim)
         self.position_encoding = make_position_encoding(position, context_length, embedding_dim)
         self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length)
@@ -88,13 +95,26 @@ class AttentionLanguageModel(nn.Module):
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
-        h = self.attention(x)  # (B, T, C)
+        x = self._run_layer(self.attention, x)  # (B, T, C)
         if self.feed_forward is not None:
-            h = self.feed_forward(h)  # (B, T, C)
-        logits = self.unembedding(h)  # (B, T, V)
+            x = self._run_layer(self.feed_forward, x)  # (B, T, C)
+        logits = self.unembedding(x)  # (B, T, V)
         if targets is None:
             return logits, None
         return logits, next_token_loss(logits, targets)
+
+    def _run_layer(self, layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
+        """Run one layer, either adding its output to x (residual) or replacing x with it.
+
+        With the residual, x keeps everything it had and the layer only has
+        to add what's new. The gradient also gets a direct path back: the
+        derivative of x + layer(x) with respect to x is 1 + layer'(x), so
+        even when layer'(x) is tiny, the 1 still carries the gradient
+        through.
+        """
+        if self.residual:
+            return x + layer(x)
+        return layer(x)
 
     def _init_weights(self) -> None:
         """Start the attention head with queries, keys and values of size about 1.
