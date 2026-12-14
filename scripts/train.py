@@ -17,6 +17,7 @@ from tinylm.attention_lm import AttentionLanguageModel
 from tinylm.bigram import BigramLanguageModel
 from tinylm.data import load_token_ids, sample_batch, split_train_val
 from tinylm.generate import generate
+from tinylm.feed_forward import ACTIVATIONS
 from tinylm.positions import POSITION_KINDS
 from tinylm.tokenizer import ByteTokenizer
 
@@ -32,7 +33,11 @@ def main() -> None:
     print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
 
     model = build_model(args, tokenizer.vocab_size).to(device)
-    label = args.model if args.model == "bigram" else f"{args.model} ({args.num_heads} heads, {args.position} positions)"
+    label = (
+        args.model
+        if args.model == "bigram"
+        else f"{args.model} ({args.num_heads} heads, {args.position} positions, feed-forward {args.feed_forward})"
+    )
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
 
@@ -63,6 +68,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--context-length", type=int, default=64)
     parser.add_argument("--embedding-dim", type=int, default=64)
     parser.add_argument("--num-heads", type=int, default=8, help="attention heads; must divide --embedding-dim")
+    parser.add_argument(
+        "--feed-forward",
+        choices=("off", *ACTIVATIONS),
+        default="gelu",
+        help="activation of the feed-forward layer after attention, or off to leave the layer out",
+    )
     parser.add_argument(
         "--position", choices=POSITION_KINDS, default="learned", help="how the attention model encodes positions"
     )
@@ -103,7 +114,12 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
     if args.model == "bigram":
         return BigramLanguageModel(vocab_size, args.embedding_dim)
     return AttentionLanguageModel(
-        vocab_size, args.embedding_dim, args.num_heads, args.context_length, position=args.position
+        vocab_size,
+        args.embedding_dim,
+        args.num_heads,
+        args.context_length,
+        position=args.position,
+        feed_forward=None if args.feed_forward == "off" else args.feed_forward,
     )
 
 

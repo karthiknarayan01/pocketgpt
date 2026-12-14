@@ -8,12 +8,15 @@
         |  N causal self-attention heads, then the output projection
         v
     h           (B, T, C)     position t now carries information from 0..t
+        |  feed-forward layer, on each position separately (optional)
+        v
+    h           (B, T, C)
         |  unembedding: multiply by the (C, V) matrix W
         v
     logits      (B, T, V)
 
-This is the bigram model with an attention layer in the middle. The attention
-layer is the only place where positions talk to each other.
+Attention is the only place where positions talk to each other. The
+feed-forward layer then works on what each position collected.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ import math
 import torch
 from torch import nn
 
+from tinylm.feed_forward import FeedForward
 from tinylm.loss import next_token_loss
 from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
 from tinylm.positions import make_position_encoding
@@ -33,7 +37,7 @@ OUTPUT_INIT_STD = 0.02
 
 
 class AttentionLanguageModel(nn.Module):
-    """Token and position embeddings, multi-head causal self-attention, then a linear map to vocabulary scores.
+    """Token and position embeddings, multi-head causal self-attention, a feed-forward layer, then vocabulary scores.
 
     Args:
         vocab_size: V, the number of different token ids.
@@ -44,6 +48,8 @@ class AttentionLanguageModel(nn.Module):
         position: how positions are encoded. "none" (attention sees a bag of
             tokens), "learned" (a trained table, like GPT-2) or "sinusoidal"
             (fixed sine and cosine waves, like the original transformer).
+        feed_forward: the feed-forward layer's activation: "gelu", "relu" or
+            "linear" (no activation). None leaves the layer out entirely.
     """
 
     def __init__(
@@ -53,6 +59,7 @@ class AttentionLanguageModel(nn.Module):
         num_heads: int,
         context_length: int,
         position: str = "learned",
+        feed_forward: str | None = "gelu",
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
@@ -60,6 +67,7 @@ class AttentionLanguageModel(nn.Module):
         self.token_embedding = nn.Embedding(vocab_size, embedding_dim)
         self.position_encoding = make_position_encoding(position, context_length, embedding_dim)
         self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length)
+        self.feed_forward = None if feed_forward is None else FeedForward(embedding_dim, activation=feed_forward)
         self.unembedding = nn.Linear(embedding_dim, vocab_size, bias=False)
         self._init_weights()
 
@@ -81,6 +89,8 @@ class AttentionLanguageModel(nn.Module):
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
         h = self.attention(x)  # (B, T, C)
+        if self.feed_forward is not None:
+            h = self.feed_forward(h)  # (B, T, C)
         logits = self.unembedding(h)  # (B, T, V)
         if targets is None:
             return logits, None
@@ -111,8 +121,8 @@ class AttentionLanguageModel(nn.Module):
             starting logits are still close to zero and the loss still
             starts at ln(V).
 
-        A learned position table sets its own starting weights. See
-        LearnedPositionEmbedding.
+        A learned position table and the feed-forward layer set their own
+        starting weights. See LearnedPositionEmbedding and FeedForward.
         """
         embedding_dim = self.token_embedding.embedding_dim
         nn.init.normal_(self.token_embedding.weight, mean=0.0, std=1.0)
