@@ -21,7 +21,7 @@ def test_output_shapes():
 
 
 def test_initial_loss_is_close_to_uniform_guess():
-    model = make_model()
+    model = make_model(residual=False)
     ids = torch.randint(0, 256, (16, 16))
     targets = torch.randint(0, 256, (16, 16))
     _, loss = model(ids, targets)
@@ -101,18 +101,21 @@ def test_with_positions_the_order_of_earlier_tokens_matters(position):
 
 @pytest.mark.parametrize("position", ["none", "learned", "sinusoidal"])
 def test_initial_loss_is_close_to_uniform_guess_for_every_position_kind(position):
-    # The sine waves make x a little bigger, so the first scores are a little
-    # bigger and the loss starts slightly above ln(256). About 0.015 above.
+    # Each residual add makes x bigger: variance about 1 after the embeddings,
+    # about 2 after the feed-forward layer adds its output, and nearly 4 with
+    # sine waves on top. Bigger x means slightly bigger first scores, so the
+    # loss starts a little above ln(256). About 0.03 above in the worst case.
     model = make_model(position=position)
     _, loss = model(torch.randint(0, 256, (16, 16)), torch.randint(0, 256, (16, 16)))
-    assert abs(loss.item() - math.log(256)) < 0.03
+    assert abs(loss.item() - math.log(256)) < 0.05
 
 
 @pytest.mark.parametrize("feed_forward", [None, "gelu", "relu", "linear"])
 def test_initial_loss_is_close_to_uniform_guess_with_or_without_feed_forward(feed_forward):
+    # See the test above for why the loss starts a little above ln(256).
     model = make_model(feed_forward=feed_forward)
     _, loss = model(torch.randint(0, 256, (16, 16)), torch.randint(0, 256, (16, 16)))
-    assert abs(loss.item() - math.log(256)) < 0.03
+    assert abs(loss.item() - math.log(256)) < 0.05
 
 
 def test_feed_forward_none_leaves_the_layer_out():
