@@ -1,39 +1,25 @@
-"""A language model where each position can look back at earlier tokens through multi-head attention.
+"""A decoder-only transformer: embeddings, a stack of transformer blocks, then vocabulary scores.
 
     token_ids   (B, T)
         |  token_embedding: look up a row of the (V, C) matrix E
         |  plus position_encoding: a (T, C) vector per position (optional)
         v
     x           (B, T, C)
-        |  x = x + attention(x)       N heads, then the output projection
-        v
-    x           (B, T, C)     position t now also carries information from 0..t
-        |  x = x + feed_forward(x)    on each position separately (optional)
+        |  block 1:  attention, then feed-forward, each with a residual add and a norm
+        |  block 2
+        |  ...
+        |  block L
         v
     x           (B, T, C)
+        |  final_norm (pre-norm only)
         |  unembedding: multiply by the (C, V) matrix W
         v
     logits      (B, T, V)
 
-Attention is the only place where positions talk to each other. The
-feed-forward layer then works on what each position collected.
-
-The "x +" parts are residual connections. Each layer adds what it found to x
-instead of replacing x, so the token's own vector is never lost.
-
-Layer norm keeps x at a steady size. With norm="pre" (GPT-2), each layer
-reads a normalized copy of x and the final x is normalized before the
-unembedding:
-
-    x = x + attention(norm1(x))
-    x = x + feed_forward(norm2(x))
-    logits = unembedding(final_norm(x))
-
-With norm="post" (the original transformer), x itself is normalized after
-each add:
-
-    x = norm1(x + attention(x))
-    x = norm2(x + feed_forward(x))
+Every block reads x and writes an update back into it. Block 1 can only look
+at what earlier positions are: their byte and their position. Block 2 sees x
+after block 1 has written into it, so it can look at what earlier positions
+found out in block 1, and so on up the stack.
 """
 
 from __future__ import annotations
@@ -43,10 +29,9 @@ import math
 import torch
 from torch import nn
 
-from tinylm.feed_forward import FeedForward
-from tinylm.layer_norm import NORM_PLACEMENTS, LayerNorm
+from tinylm.block import TransformerBlock
+from tinylm.layer_norm import LayerNorm
 from tinylm.loss import next_token_loss
-from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
 from tinylm.positions import make_position_encoding
 
 # Starting spread of the output layer. Small, so the first scores are close
@@ -54,25 +39,24 @@ from tinylm.positions import make_position_encoding
 OUTPUT_INIT_STD = 0.02
 
 
-class AttentionLanguageModel(nn.Module):
-    """Token and position embeddings, multi-head causal self-attention, a feed-forward layer, then vocabulary scores.
+class TransformerLanguageModel(nn.Module):
+    """Token and position embeddings, L transformer blocks, then a linear map to vocabulary scores.
 
     Args:
         vocab_size: V, the number of different token ids.
         embedding_dim: C, the length of each token's vector.
-        num_heads: N, how many attention heads. Each head gets C / N numbers.
-            With N = 1 there is one head of size C.
+        num_heads: N, attention heads per block. Each head gets C / N numbers.
         context_length: the most tokens the model looks at for one prediction.
-        position: how positions are encoded. "none" (attention sees a bag of
-            tokens), "learned" (a trained table, like GPT-2) or "sinusoidal"
-            (fixed sine and cosine waves, like the original transformer).
-        feed_forward: the feed-forward layer's activation: "gelu", "relu" or
-            "linear" (no activation). None leaves the layer out entirely.
-        residual: if True, attention and the feed-forward layer add their
-            output to x. If False, each one replaces x with its output.
-        norm: where layer norm goes. "pre" (before each layer, plus one at
-            the end, like GPT-2), "post" (after each add, like the original
-            transformer) or "none".
+        num_layers: L, how many blocks are stacked.
+        position: "none", "learned" (a trained table, like GPT-2) or
+            "sinusoidal" (fixed sine and cosine waves, like the original
+            transformer).
+        feed_forward: the feed-forward layer's activation in every block:
+            "gelu", "relu" or "linear". None leaves it out.
+        residual: if True, every layer adds its output to x. If False, every
+            layer replaces x.
+        norm: "pre" (GPT-2), "post" (the original transformer) or "none".
+            Pre-norm also adds one final norm before the unembedding.
     """
 
     def __init__(
@@ -81,6 +65,7 @@ class AttentionLanguageModel(nn.Module):
         embedding_dim: int,
         num_heads: int,
         context_length: int,
+        num_layers: int = 1,
         position: str = "learned",
         feed_forward: str | None = "gelu",
         residual: bool = True,
@@ -89,17 +74,14 @@ class AttentionLanguageModel(nn.Module):
         super().__init__()
         self.vocab_size = vocab_size
         self.context_length = context_length
-        if norm not in NORM_PLACEMENTS:
-            raise ValueError(f"unknown norm placement {norm!r}, expected one of {NORM_PLACEMENTS}")
-        self.residual = residual
-        self.norm = norm
         self.token_embedding = nn.Embedding(vocab_size, embedding_dim)
         self.position_encoding = make_position_encoding(position, context_length, embedding_dim)
-        self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length)
-        self.feed_forward = None if feed_forward is None else FeedForward(embedding_dim, activation=feed_forward)
-        use_norm = norm != "none"
-        self.attention_norm = LayerNorm(embedding_dim) if use_norm else None
-        self.feed_forward_norm = LayerNorm(embedding_dim) if use_norm and feed_forward is not None else None
+        # nn.ModuleList registers every block as a submodule, so their weights
+        # show up in model.parameters(). A plain Python list would hide them.
+        self.blocks = nn.ModuleList(
+            TransformerBlock(embedding_dim, num_heads, context_length, feed_forward, residual, norm)
+            for _ in range(num_layers)
+        )
         self.final_norm = LayerNorm(embedding_dim) if norm == "pre" else None
         self.unembedding = nn.Linear(embedding_dim, vocab_size, bias=False)
         self._init_weights()
@@ -121,35 +103,14 @@ class AttentionLanguageModel(nn.Module):
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
-        x = self._run_layer(self.attention, self.attention_norm, x)  # (B, T, C)
-        if self.feed_forward is not None:
-            x = self._run_layer(self.feed_forward, self.feed_forward_norm, x)  # (B, T, C)
+        for block in self.blocks:
+            x = block(x)  # (B, T, C)
         if self.final_norm is not None:
             x = self.final_norm(x)
         logits = self.unembedding(x)  # (B, T, V)
         if targets is None:
             return logits, None
         return logits, next_token_loss(logits, targets)
-
-    def _run_layer(self, layer: nn.Module, norm: LayerNorm | None, x: torch.Tensor) -> torch.Tensor:
-        """Run one layer with its residual connection and layer norm.
-
-        With the residual, x keeps everything it had and the layer only has
-        to add what's new. The gradient also gets a direct path back: the
-        derivative of x + layer(x) with respect to x is 1 + layer'(x), so
-        even when layer'(x) is tiny, the 1 still carries the gradient
-        through.
-
-        Pre-norm normalizes only the layer's input. x itself, and the direct
-        path through the "x +", stay untouched. Post-norm normalizes the sum,
-        so the norm sits on that direct path too.
-        """
-        layer_input = norm(x) if self.norm == "pre" else x
-        out = layer(layer_input)
-        x = x + out if self.residual else out
-        if self.norm == "post":
-            x = norm(x)
-        return x
 
     def _init_weights(self) -> None:
         """Start the attention head with queries, keys and values of size about 1.
@@ -176,12 +137,14 @@ class AttentionLanguageModel(nn.Module):
             starting logits are still close to zero and the loss still
             starts at ln(V).
 
-        A learned position table and the feed-forward layer set their own
-        starting weights. See LearnedPositionEmbedding and FeedForward.
+        The same rule applies in every block. A learned position table, the
+        feed-forward layers and the layer norms set their own starting
+        weights. See LearnedPositionEmbedding, FeedForward and LayerNorm.
         """
         embedding_dim = self.token_embedding.embedding_dim
         nn.init.normal_(self.token_embedding.weight, mean=0.0, std=1.0)
-        attention = self.attention
-        for projection in (attention.query, attention.key, attention.value, attention.output):
-            nn.init.normal_(projection.weight, mean=0.0, std=1.0 / math.sqrt(embedding_dim))
+        for block in self.blocks:
+            attention = block.attention
+            for projection in (attention.query, attention.key, attention.value, attention.output):
+                nn.init.normal_(projection.weight, mean=0.0, std=1.0 / math.sqrt(embedding_dim))
         nn.init.normal_(self.unembedding.weight, mean=0.0, std=OUTPUT_INIT_STD)

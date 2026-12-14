@@ -1,13 +1,13 @@
 import torch
 from torch import nn
 
-from tinylm.attention_lm import AttentionLanguageModel
+from tinylm.transformer import TransformerLanguageModel
 
 
 def make_model(residual):
     # No layer norm here, so the residual is the only thing being tested.
     torch.manual_seed(0)
-    return AttentionLanguageModel(
+    return TransformerLanguageModel(
         vocab_size=50, embedding_dim=16, num_heads=2, context_length=8, residual=residual, norm="none"
     )
 
@@ -16,9 +16,10 @@ def silence_layers(model):
     # Zero the last matrix (and bias) of attention and of the feed-forward
     # layer, so both layers output exactly zero.
     with torch.no_grad():
-        model.attention.output.weight.zero_()
-        model.feed_forward.contract.weight.zero_()
-        model.feed_forward.contract.bias.zero_()
+        block = model.blocks[0]
+        block.attention.output.weight.zero_()
+        block.feed_forward.contract.weight.zero_()
+        block.feed_forward.contract.bias.zero_()
 
 
 def test_with_residual_silent_layers_pass_x_straight_through():

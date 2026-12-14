@@ -1,7 +1,7 @@
 """Train a model on a text file, score it on the whole validation set, and print a sample.
 
     python scripts/train.py --model bigram --data path/to/corpus.txt
-    python scripts/train.py --model attention --data train.txt --val-data dev.txt
+    python scripts/train.py --model transformer --data train.txt --val-data dev.txt
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ import time
 import torch
 from torch import nn
 
-from tinylm.attention_lm import AttentionLanguageModel
+from tinylm.transformer import TransformerLanguageModel
 from tinylm.bigram import BigramLanguageModel
 from tinylm.data import load_token_ids, sample_batch, split_train_val
 from tinylm.generate import generate
@@ -38,7 +38,7 @@ def main() -> None:
         args.model
         if args.model == "bigram"
         else (
-            f"{args.model} ({args.num_heads} heads, {args.position} positions, "
+            f"{args.model} ({args.num_layers} layers, {args.num_heads} heads, {args.position} positions, "
             f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'}, norm {args.norm})"
         )
     )
@@ -61,7 +61,7 @@ def main() -> None:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--model", choices=["bigram", "attention"], default="attention")
+    parser.add_argument("--model", choices=["bigram", "transformer"], default="transformer")
     parser.add_argument("--data", required=True, help="UTF-8 text file to train on")
     parser.add_argument(
         "--val-data",
@@ -72,6 +72,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--context-length", type=int, default=64)
     parser.add_argument("--embedding-dim", type=int, default=64)
     parser.add_argument("--num-heads", type=int, default=8, help="attention heads; must divide --embedding-dim")
+    parser.add_argument("--num-layers", type=int, default=1, help="how many transformer blocks to stack")
     parser.add_argument(
         "--feed-forward",
         choices=("off", *ACTIVATIONS),
@@ -129,11 +130,12 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
     """Create the model named by --model."""
     if args.model == "bigram":
         return BigramLanguageModel(vocab_size, args.embedding_dim)
-    return AttentionLanguageModel(
+    return TransformerLanguageModel(
         vocab_size,
         args.embedding_dim,
         args.num_heads,
         args.context_length,
+        num_layers=args.num_layers,
         position=args.position,
         feed_forward=None if args.feed_forward == "off" else args.feed_forward,
         residual=args.residual,

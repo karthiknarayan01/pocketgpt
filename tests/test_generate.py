@@ -37,9 +37,9 @@ def test_rejects_non_positive_temperature():
 
 
 def test_prompt_longer_than_the_context_is_cut_to_the_last_tokens():
-    from tinylm.attention_lm import AttentionLanguageModel
+    from tinylm.transformer import TransformerLanguageModel
 
-    model = AttentionLanguageModel(vocab_size=20, embedding_dim=8, num_heads=1, context_length=4)
+    model = TransformerLanguageModel(vocab_size=20, embedding_dim=8, num_heads=1, context_length=4)
     prompt = torch.randint(0, 20, (1, 10))
     out = generate(model, prompt, max_new_tokens=6, context_length=4)
     assert out.shape == (1, 16)
