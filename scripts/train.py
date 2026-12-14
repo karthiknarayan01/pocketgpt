@@ -21,6 +21,7 @@ from tinylm.feed_forward import ACTIVATIONS
 from tinylm.layer_norm import NORM_PLACEMENTS
 from tinylm.positions import POSITION_KINDS
 from tinylm.tokenizer import ByteTokenizer
+from tinylm.training import SCHEDULES, clip_gradients, learning_rate_at
 
 
 def main() -> None:
@@ -49,7 +50,10 @@ def main() -> None:
     train(model, train_ids, val_ids, args, device)
     print(f"training time: {time.perf_counter() - started:.1f} s on {device}")
 
-    for name, ids in (("train", train_ids), ("validation", val_ids)):
+    # Scoring the full training set is slow: it's a forward pass over all of
+    # it, which can take longer than training. So it's opt-in.
+    splits = (("train", train_ids), ("validation", val_ids)) if args.score_train_set else (("validation", val_ids),)
+    for name, ids in splits:
         result = evaluate_every_position(model, ids, device, args.context_length)
         print(f"full {name} set: loss {result['loss']:.3f}  accuracy {result['accuracy']:.1%}")
 
@@ -94,7 +98,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--position", choices=POSITION_KINDS, default="learned", help="how the attention model encodes positions"
     )
-    parser.add_argument("--lr", type=float, default=3e-3)
+    parser.add_argument("--lr", type=float, default=1e-2, help="peak learning rate")
+    parser.add_argument("--schedule", choices=SCHEDULES, default="cosine")
+    parser.add_argument("--warmup-steps", type=int, default=200, help="steps of linear warm-up (cosine only)")
+    parser.add_argument(
+        "--min-lr-ratio", type=float, default=0.1, help="the cosine decay ends at this fraction of --lr"
+    )
+    parser.add_argument(
+        "--grad-clip", type=float, default=1.0, help="largest allowed gradient length; 0 turns clipping off"
+    )
+    parser.add_argument(
+        "--score-train-set", action="store_true", help="also score every position of the training set (slow)"
+    )
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--eval-interval", type=int, default=500)
     parser.add_argument("--eval-batches", type=int, default=50)
@@ -152,17 +167,20 @@ def train(
 ) -> None:
     """Run `args.steps` steps of gradient descent with AdamW.
 
-    Each step does five things:
-        1. Pick a random batch of windows.
-        2. Run the model forward and get the average loss over all B*T
+    Each step does seven things:
+        1. Set this step's learning rate from the schedule.
+        2. Pick a random batch of windows.
+        3. Run the model forward and get the average loss over all B*T
            positions.
-        3. Clear the old gradients. PyTorch adds new gradients on top of
+        4. Clear the old gradients. PyTorch adds new gradients on top of
            whatever is already in .grad, so we clear them every step.
-        4. Run backward. This gives the gradient of the loss for every
+        5. Run backward. This gives the gradient of the loss for every
            weight.
-        5. Let the optimizer move each weight a little against its gradient.
+        6. Clip the gradients if their combined length is too big.
+        7. Let the optimizer move each weight a little against its gradient.
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    clipped_steps = 0
     for step in range(args.steps + 1):
         if step % args.eval_interval == 0:
             losses = estimate_loss(model, train_ids, val_ids, args, device)
@@ -172,11 +190,19 @@ def train(
             )
         if step == args.steps:
             break
+        lr = learning_rate_at(step, args.steps, args.lr, args.schedule, args.warmup_steps, args.min_lr_ratio)
+        for group in optimizer.param_groups:
+            group["lr"] = lr
         x, y = sample_batch(train_ids, args.batch_size, args.context_length)
         _, loss = model(x.to(device), y.to(device))
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
+        if args.grad_clip > 0:
+            grad_norm = clip_gradients(model.parameters(), args.grad_clip)
+            clipped_steps += grad_norm > args.grad_clip
         optimizer.step()
+    if args.grad_clip > 0:
+        print(f"gradients clipped on {clipped_steps:,} of {args.steps:,} steps")
 
 
 @torch.no_grad()
