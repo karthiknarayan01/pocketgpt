@@ -44,9 +44,12 @@ class MultiHeadCausalSelfAttention(nn.Module):
             by num_heads.
         num_heads: N, how many heads.
         context_length: the most positions this layer will ever see at once.
+        dropout: during training, the fraction of attention weights, and of
+            the layer's output numbers, that are randomly set to zero. 0
+            turns it off. It does nothing in eval mode.
     """
 
-    def __init__(self, embedding_dim: int, num_heads: int, context_length: int) -> None:
+    def __init__(self, embedding_dim: int, num_heads: int, context_length: int, dropout: float = 0.0) -> None:
         super().__init__()
         if embedding_dim % num_heads != 0:
             raise ValueError(f"embedding_dim {embedding_dim} doesn't divide into {num_heads} heads")
@@ -63,6 +66,11 @@ class MultiHeadCausalSelfAttention(nn.Module):
         # output could only ever come from head 1, the next H from head 2,
         # and so on. This lets every output number draw on every head.
         self.output = nn.Linear(embedding_dim, embedding_dim, bias=False)
+        # Two separate dropouts, like GPT-2. One drops some of the attention
+        # weights, so a position can't rely on always seeing one particular
+        # earlier position. The other drops some of what the layer adds to x.
+        self.weight_dropout = nn.Dropout(dropout)
+        self.output_dropout = nn.Dropout(dropout)
         mask = torch.tril(torch.ones(context_length, context_length, dtype=torch.bool))
         self.register_buffer("causal_mask", mask, persistent=False)
 
@@ -76,7 +84,7 @@ class MultiHeadCausalSelfAttention(nn.Module):
             (B, T, C) one output vector per position.
         """
         batch, time, channels = x.shape
-        weights = self.attention_weights(x)  # (B, N, T, T)
+        weights = self.weight_dropout(self.attention_weights(x))  # (B, N, T, T)
         v = self._split_heads(self.value(x))  # (B, N, T, H)
         per_head = weights @ v  # (B, N, T, H)
         # Put the heads back side by side: (B, N, T, H) -> (B, T, N, H) -> (B, T, C).
@@ -84,7 +92,7 @@ class MultiHeadCausalSelfAttention(nn.Module):
         # in memory. contiguous() copies them into the new order so view()
         # can merge the last two axes.
         joined = per_head.transpose(1, 2).contiguous().view(batch, time, channels)
-        return self.output(joined)
+        return self.output_dropout(self.output(joined))
 
     def attention_weights(self, x: torch.Tensor) -> torch.Tensor:
         """Return the (B, N, T, T) weights: one T x T grid per head.

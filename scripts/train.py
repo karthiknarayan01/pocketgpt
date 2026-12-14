@@ -2,6 +2,8 @@
 
     python scripts/train.py --model bigram --data path/to/corpus.txt
     python scripts/train.py --model transformer --data train.txt --val-data dev.txt
+    python scripts/train.py ... --checkpoint-dir runs/12m            save as it goes
+    python scripts/train.py ... --resume runs/12m/latest.pt          carry on from a save
 """
 
 from __future__ import annotations
@@ -13,8 +15,8 @@ import time
 import torch
 from torch import nn
 
-from tinylm.transformer import TransformerLanguageModel
 from tinylm.bigram import BigramLanguageModel
+from tinylm.checkpoint import load_checkpoint, save_checkpoint
 from tinylm.data import load_token_ids, sample_batch, split_train_val
 from tinylm.generate import generate
 from tinylm.feed_forward import ACTIVATIONS
@@ -22,6 +24,7 @@ from tinylm.layer_norm import NORM_PLACEMENTS
 from tinylm.positions import POSITION_KINDS
 from tinylm.tokenizer import ByteTokenizer
 from tinylm.training import SCHEDULES, clip_gradients, learning_rate_at
+from tinylm.transformer import TransformerLanguageModel
 
 
 def main() -> None:
@@ -35,20 +38,29 @@ def main() -> None:
     print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
 
     model = build_model(args, tokenizer.vocab_size).to(device)
+    resume_from = None
+    if args.resume:
+        resume_from = load_checkpoint(args.resume, device)
+        model.load_state_dict(resume_from["model"])
+        print(f"resuming from {args.resume} at step {resume_from['step']:,}")
     label = (
         args.model
         if args.model == "bigram"
         else (
             f"{args.model} ({args.num_layers} layers, {args.num_heads} heads, {args.position} positions, "
-            f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'}, norm {args.norm})"
+            f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'}, norm {args.norm}, "
+            f"dropout {args.dropout})"
         )
     )
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
 
     started = time.perf_counter()
-    train(model, train_ids, val_ids, args, device)
+    train(model, train_ids, val_ids, args, device, resume_from)
     print(f"training time: {time.perf_counter() - started:.1f} s on {device}")
+
+    # eval mode turns dropout off, so scoring and generation use the whole model.
+    model.eval()
 
     # Scoring the full training set is slow: it's a forward pass over all of
     # it, which can take longer than training. So it's opt-in.
@@ -110,6 +122,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--score-train-set", action="store_true", help="also score every position of the training set (slow)"
     )
+    parser.add_argument("--dropout", type=float, default=0.0, help="dropout fraction during training; 0 turns it off")
+    parser.add_argument(
+        "--checkpoint-dir", help="save latest.pt at every check and best.pt whenever the quick val loss improves"
+    )
+    parser.add_argument("--resume", help="checkpoint to continue from; use the same settings as the original run")
     parser.add_argument("--val-fraction", type=float, default=0.1)
     parser.add_argument("--eval-interval", type=int, default=500)
     parser.add_argument("--eval-batches", type=int, default=50)
@@ -155,6 +172,7 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
         feed_forward=None if args.feed_forward == "off" else args.feed_forward,
         residual=args.residual,
         norm=args.norm,
+        dropout=args.dropout,
     )
 
 
@@ -164,8 +182,9 @@ def train(
     val_ids: torch.Tensor,
     args: argparse.Namespace,
     device: torch.device,
+    resume_from: dict | None = None,
 ) -> None:
-    """Run `args.steps` steps of gradient descent with AdamW.
+    """Run `args.steps` steps of gradient descent with AdamW, saving checkpoints if asked.
 
     Each step does seven things:
         1. Set this step's learning rate from the schedule.
@@ -178,16 +197,40 @@ def train(
            weight.
         6. Clip the gradients if their combined length is too big.
         7. Let the optimizer move each weight a little against its gradient.
+
+    At every quick check, if --checkpoint-dir is set, the run is saved to
+    latest.pt, and also to best.pt when the quick validation loss is the
+    best so far. A resumed run picks up the optimizer state and the step
+    count, so the learning-rate schedule carries on where it stopped. The
+    random batches after a resume are different ones than the original run
+    would have drawn, which doesn't matter for training.
     """
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
+    start_step, best_val = 0, math.inf
+    if resume_from is not None:
+        optimizer.load_state_dict(resume_from["optimizer"])
+        start_step, best_val = resume_from["step"], resume_from["best_val"]
+    tokens_per_step = args.batch_size * args.context_length
     clipped_steps = 0
-    for step in range(args.steps + 1):
-        if step % args.eval_interval == 0:
+    started = time.perf_counter()
+    for step in range(start_step, args.steps + 1):
+        if step % args.eval_interval == 0 or step == args.steps:
             losses = estimate_loss(model, train_ids, val_ids, args, device)
+            done = step - start_step
+            elapsed = time.perf_counter() - started
+            left = elapsed / done * (args.steps - step) if done else 0.0
             print(
-                f"step {step:5d}  train loss {losses['train_loss']:.3f}  "
-                f"val loss {losses['val_loss']:.3f}  val accuracy {losses['val_accuracy']:.1%}"
+                f"step {step:6d}  train loss {losses['train_loss']:.3f}  "
+                f"val loss {losses['val_loss']:.3f}  val accuracy {losses['val_accuracy']:.1%}  "
+                f"elapsed {elapsed / 60:6.1f} min  left {left / 60:6.1f} min",
+                flush=True,
             )
+            if args.checkpoint_dir and step > start_step:
+                config = vars(args)
+                if losses["val_loss"] < best_val:
+                    best_val = losses["val_loss"]
+                    save_checkpoint(f"{args.checkpoint_dir}/best.pt", model, optimizer, step, config, best_val)
+                save_checkpoint(f"{args.checkpoint_dir}/latest.pt", model, optimizer, step, config, best_val)
         if step == args.steps:
             break
         lr = learning_rate_at(step, args.steps, args.lr, args.schedule, args.warmup_steps, args.min_lr_ratio)
@@ -202,7 +245,8 @@ def train(
             clipped_steps += grad_norm > args.grad_clip
         optimizer.step()
     if args.grad_clip > 0:
-        print(f"gradients clipped on {clipped_steps:,} of {args.steps:,} steps")
+        print(f"gradients clipped on {clipped_steps:,} of {args.steps - start_step:,} steps")
+    print(f"tokens seen this session: {(args.steps - start_step) * tokens_per_step:,}")
 
 
 @torch.no_grad()
