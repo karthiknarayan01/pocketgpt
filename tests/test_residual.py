@@ -5,9 +5,10 @@ from tinylm.attention_lm import AttentionLanguageModel
 
 
 def make_model(residual):
+    # No layer norm here, so the residual is the only thing being tested.
     torch.manual_seed(0)
     return AttentionLanguageModel(
-        vocab_size=50, embedding_dim=16, num_heads=2, context_length=8, residual=residual
+        vocab_size=50, embedding_dim=16, num_heads=2, context_length=8, residual=residual, norm="none"
     )
 
 

@@ -20,6 +20,20 @@ feed-forward layer then works on what each position collected.
 
 The "x +" parts are residual connections. Each layer adds what it found to x
 instead of replacing x, so the token's own vector is never lost.
+
+Layer norm keeps x at a steady size. With norm="pre" (GPT-2), each layer
+reads a normalized copy of x and the final x is normalized before the
+unembedding:
+
+    x = x + attention(norm1(x))
+    x = x + feed_forward(norm2(x))
+    logits = unembedding(final_norm(x))
+
+With norm="post" (the original transformer), x itself is normalized after
+each add:
+
+    x = norm1(x + attention(x))
+    x = norm2(x + feed_forward(x))
 """
 
 from __future__ import annotations
@@ -30,6 +44,7 @@ import torch
 from torch import nn
 
 from tinylm.feed_forward import FeedForward
+from tinylm.layer_norm import NORM_PLACEMENTS, LayerNorm
 from tinylm.loss import next_token_loss
 from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
 from tinylm.positions import make_position_encoding
@@ -55,6 +70,9 @@ class AttentionLanguageModel(nn.Module):
             "linear" (no activation). None leaves the layer out entirely.
         residual: if True, attention and the feed-forward layer add their
             output to x. If False, each one replaces x with its output.
+        norm: where layer norm goes. "pre" (before each layer, plus one at
+            the end, like GPT-2), "post" (after each add, like the original
+            transformer) or "none".
     """
 
     def __init__(
@@ -66,15 +84,23 @@ class AttentionLanguageModel(nn.Module):
         position: str = "learned",
         feed_forward: str | None = "gelu",
         residual: bool = True,
+        norm: str = "pre",
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
         self.context_length = context_length
+        if norm not in NORM_PLACEMENTS:
+            raise ValueError(f"unknown norm placement {norm!r}, expected one of {NORM_PLACEMENTS}")
         self.residual = residual
+        self.norm = norm
         self.token_embedding = nn.Embedding(vocab_size, embedding_dim)
         self.position_encoding = make_position_encoding(position, context_length, embedding_dim)
         self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length)
         self.feed_forward = None if feed_forward is None else FeedForward(embedding_dim, activation=feed_forward)
+        use_norm = norm != "none"
+        self.attention_norm = LayerNorm(embedding_dim) if use_norm else None
+        self.feed_forward_norm = LayerNorm(embedding_dim) if use_norm and feed_forward is not None else None
+        self.final_norm = LayerNorm(embedding_dim) if norm == "pre" else None
         self.unembedding = nn.Linear(embedding_dim, vocab_size, bias=False)
         self._init_weights()
 
@@ -95,26 +121,35 @@ class AttentionLanguageModel(nn.Module):
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
-        x = self._run_layer(self.attention, x)  # (B, T, C)
+        x = self._run_layer(self.attention, self.attention_norm, x)  # (B, T, C)
         if self.feed_forward is not None:
-            x = self._run_layer(self.feed_forward, x)  # (B, T, C)
+            x = self._run_layer(self.feed_forward, self.feed_forward_norm, x)  # (B, T, C)
+        if self.final_norm is not None:
+            x = self.final_norm(x)
         logits = self.unembedding(x)  # (B, T, V)
         if targets is None:
             return logits, None
         return logits, next_token_loss(logits, targets)
 
-    def _run_layer(self, layer: nn.Module, x: torch.Tensor) -> torch.Tensor:
-        """Run one layer, either adding its output to x (residual) or replacing x with it.
+    def _run_layer(self, layer: nn.Module, norm: LayerNorm | None, x: torch.Tensor) -> torch.Tensor:
+        """Run one layer with its residual connection and layer norm.
 
         With the residual, x keeps everything it had and the layer only has
         to add what's new. The gradient also gets a direct path back: the
         derivative of x + layer(x) with respect to x is 1 + layer'(x), so
         even when layer'(x) is tiny, the 1 still carries the gradient
         through.
+
+        Pre-norm normalizes only the layer's input. x itself, and the direct
+        path through the "x +", stay untouched. Post-norm normalizes the sum,
+        so the norm sits on that direct path too.
         """
-        if self.residual:
-            return x + layer(x)
-        return layer(x)
+        layer_input = norm(x) if self.norm == "pre" else x
+        out = layer(layer_input)
+        x = x + out if self.residual else out
+        if self.norm == "post":
+            x = norm(x)
+        return x
 
     def _init_weights(self) -> None:
         """Start the attention head with queries, keys and values of size about 1.

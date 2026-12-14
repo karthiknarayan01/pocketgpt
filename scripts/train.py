@@ -18,6 +18,7 @@ from tinylm.bigram import BigramLanguageModel
 from tinylm.data import load_token_ids, sample_batch, split_train_val
 from tinylm.generate import generate
 from tinylm.feed_forward import ACTIVATIONS
+from tinylm.layer_norm import NORM_PLACEMENTS
 from tinylm.positions import POSITION_KINDS
 from tinylm.tokenizer import ByteTokenizer
 
@@ -38,7 +39,7 @@ def main() -> None:
         if args.model == "bigram"
         else (
             f"{args.model} ({args.num_heads} heads, {args.position} positions, "
-            f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'})"
+            f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'}, norm {args.norm})"
         )
     )
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
@@ -82,6 +83,12 @@ def parse_args() -> argparse.Namespace:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="add each layer's output to x instead of replacing x (--no-residual turns it off)",
+    )
+    parser.add_argument(
+        "--norm",
+        choices=NORM_PLACEMENTS,
+        default="pre",
+        help="where layer norm goes: pre (GPT-2), post (original transformer) or none",
     )
     parser.add_argument(
         "--position", choices=POSITION_KINDS, default="learned", help="how the attention model encodes positions"
@@ -130,6 +137,7 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
         position=args.position,
         feed_forward=None if args.feed_forward == "off" else args.feed_forward,
         residual=args.residual,
+        norm=args.norm,
     )
 
 
