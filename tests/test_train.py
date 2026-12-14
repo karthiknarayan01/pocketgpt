@@ -23,7 +23,7 @@ def test_bigram_scoring_matches_scoring_everything_at_once():
 def test_attention_scoring_uses_back_to_back_windows():
     # 21 tokens give 20 predictions: two full windows of 8, then a window of 4.
     torch.manual_seed(0)
-    model = AttentionLanguageModel(vocab_size=20, embedding_dim=8, head_size=8, context_length=8)
+    model = AttentionLanguageModel(vocab_size=20, embedding_dim=8, num_heads=1, context_length=8)
     ids = torch.randint(0, 20, (21,))
 
     windowed = evaluate_every_position(model, ids, torch.device("cpu"), context_length=8, windows_per_batch=1)

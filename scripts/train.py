@@ -32,7 +32,7 @@ def main() -> None:
     print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
 
     model = build_model(args, tokenizer.vocab_size).to(device)
-    label = args.model if args.model == "bigram" else f"{args.model} ({args.position} positions)"
+    label = args.model if args.model == "bigram" else f"{args.model} ({args.num_heads} heads, {args.position} positions)"
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
 
@@ -62,7 +62,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--batch-size", type=int, default=32)
     parser.add_argument("--context-length", type=int, default=64)
     parser.add_argument("--embedding-dim", type=int, default=64)
-    parser.add_argument("--head-size", type=int, default=64)
+    parser.add_argument("--num-heads", type=int, default=8, help="attention heads; must divide --embedding-dim")
     parser.add_argument(
         "--position", choices=POSITION_KINDS, default="learned", help="how the attention model encodes positions"
     )
@@ -103,7 +103,7 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
     if args.model == "bigram":
         return BigramLanguageModel(vocab_size, args.embedding_dim)
     return AttentionLanguageModel(
-        vocab_size, args.embedding_dim, args.head_size, args.context_length, position=args.position
+        vocab_size, args.embedding_dim, args.num_heads, args.context_length, position=args.position
     )
 
 
