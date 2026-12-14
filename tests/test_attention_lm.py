@@ -106,3 +106,14 @@ def test_initial_loss_is_close_to_uniform_guess_for_every_position_kind(position
     model = make_model(position=position)
     _, loss = model(torch.randint(0, 256, (16, 16)), torch.randint(0, 256, (16, 16)))
     assert abs(loss.item() - math.log(256)) < 0.03
+
+
+@pytest.mark.parametrize("feed_forward", [None, "gelu", "relu", "linear"])
+def test_initial_loss_is_close_to_uniform_guess_with_or_without_feed_forward(feed_forward):
+    model = make_model(feed_forward=feed_forward)
+    _, loss = model(torch.randint(0, 256, (16, 16)), torch.randint(0, 256, (16, 16)))
+    assert abs(loss.item() - math.log(256)) < 0.03
+
+
+def test_feed_forward_none_leaves_the_layer_out():
+    assert make_model(feed_forward=None).feed_forward is None
