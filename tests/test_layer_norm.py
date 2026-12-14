@@ -2,7 +2,7 @@ import pytest
 import torch
 from torch import nn
 
-from tinylm.attention_lm import AttentionLanguageModel
+from tinylm.transformer import TransformerLanguageModel
 from tinylm.layer_norm import LayerNorm
 
 
@@ -62,7 +62,7 @@ def test_gain_and_bias_are_trained_and_start_as_one_and_zero():
 
 def make_model(norm):
     torch.manual_seed(0)
-    return AttentionLanguageModel(vocab_size=50, embedding_dim=16, num_heads=2, context_length=8, norm=norm)
+    return TransformerLanguageModel(vocab_size=50, embedding_dim=16, num_heads=2, context_length=8, norm=norm)
 
 
 def test_pre_norm_gives_the_output_layer_a_normalized_x():
@@ -76,7 +76,7 @@ def test_pre_norm_gives_the_output_layer_a_normalized_x():
 def test_post_norm_keeps_x_normalized_after_every_add():
     model = make_model("post")
     seen = {}
-    model.feed_forward_norm.register_forward_hook(lambda module, inputs, output: seen.update(x=output))
+    model.blocks[0].feed_forward_norm.register_forward_hook(lambda module, inputs, output: seen.update(x=output))
     model(torch.randint(0, 50, (4, 8)))
     assert torch.allclose(seen["x"].var(dim=-1, unbiased=False), torch.ones(4, 8), atol=1e-3)
 
@@ -84,7 +84,7 @@ def test_post_norm_keeps_x_normalized_after_every_add():
 def test_only_pre_norm_has_a_final_norm():
     assert make_model("pre").final_norm is not None
     assert make_model("post").final_norm is None
-    assert make_model("none").attention_norm is None
+    assert make_model("none").blocks[0].attention_norm is None
 
 
 def test_unknown_norm_placement_is_rejected():

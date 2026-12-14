@@ -3,14 +3,14 @@ import math
 import pytest
 import torch
 
-from tinylm.attention_lm import AttentionLanguageModel
+from tinylm.transformer import TransformerLanguageModel
 
 
 def make_model(**overrides):
     torch.manual_seed(0)
     settings = {"vocab_size": 256, "embedding_dim": 32, "num_heads": 1, "context_length": 16}
     settings.update(overrides)
-    return AttentionLanguageModel(**settings)
+    return TransformerLanguageModel(**settings)
 
 
 def test_output_shapes():
@@ -34,7 +34,7 @@ def test_starting_scores_have_variance_close_to_one(num_heads):
     # be a flat average and the head could get stuck. See _init_weights.
     model = make_model(embedding_dim=64, num_heads=num_heads, context_length=64, position="none")
     x = model.token_embedding(torch.randint(0, 256, (32, 64)))
-    attention = model.attention
+    attention = model.blocks[0].attention
     q = attention._split_heads(attention.query(x))
     k = attention._split_heads(attention.key(x))
     scores = q @ k.transpose(-2, -1) / attention.head_size**0.5
@@ -119,4 +119,4 @@ def test_initial_loss_is_close_to_uniform_guess_with_or_without_feed_forward(fee
 
 
 def test_feed_forward_none_leaves_the_layer_out():
-    assert make_model(feed_forward=None).feed_forward is None
+    assert make_model(feed_forward=None).blocks[0].feed_forward is None
