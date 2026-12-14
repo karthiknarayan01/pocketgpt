@@ -1,19 +1,19 @@
-"""A language model where each position can look back at earlier tokens through one attention head.
+"""A language model where each position can look back at earlier tokens through multi-head attention.
 
     token_ids   (B, T)
         |  token_embedding: look up a row of the (V, C) matrix E
         |  plus position_encoding: a (T, C) vector per position (optional)
         v
     x           (B, T, C)
-        |  one causal self-attention head
+        |  N causal self-attention heads, then the output projection
         v
-    h           (B, T, H)     position t now carries information from 0..t
-        |  unembedding: multiply by the (H, V) matrix W
+    h           (B, T, C)     position t now carries information from 0..t
+        |  unembedding: multiply by the (C, V) matrix W
         v
     logits      (B, T, V)
 
-This is the bigram model with an attention head in the middle. The head is the
-only place where positions talk to each other.
+This is the bigram model with an attention layer in the middle. The attention
+layer is the only place where positions talk to each other.
 """
 
 from __future__ import annotations
@@ -23,8 +23,8 @@ import math
 import torch
 from torch import nn
 
-from tinylm.attention import CausalSelfAttentionHead
 from tinylm.loss import next_token_loss
+from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
 from tinylm.positions import make_position_encoding
 
 # Starting spread of the output layer. Small, so the first scores are close
@@ -33,12 +33,13 @@ OUTPUT_INIT_STD = 0.02
 
 
 class AttentionLanguageModel(nn.Module):
-    """Token embedding, one causal self-attention head, then a linear map to vocabulary scores.
+    """Token and position embeddings, multi-head causal self-attention, then a linear map to vocabulary scores.
 
     Args:
         vocab_size: V, the number of different token ids.
         embedding_dim: C, the length of each token's vector.
-        head_size: H, the length of the attention head's output.
+        num_heads: N, how many attention heads. Each head gets C / N numbers.
+            With N = 1 there is one head of size C.
         context_length: the most tokens the model looks at for one prediction.
         position: how positions are encoded. "none" (attention sees a bag of
             tokens), "learned" (a trained table, like GPT-2) or "sinusoidal"
@@ -49,7 +50,7 @@ class AttentionLanguageModel(nn.Module):
         self,
         vocab_size: int,
         embedding_dim: int,
-        head_size: int,
+        num_heads: int,
         context_length: int,
         position: str = "learned",
     ) -> None:
@@ -58,8 +59,8 @@ class AttentionLanguageModel(nn.Module):
         self.context_length = context_length
         self.token_embedding = nn.Embedding(vocab_size, embedding_dim)
         self.position_encoding = make_position_encoding(position, context_length, embedding_dim)
-        self.attention = CausalSelfAttentionHead(embedding_dim, head_size, context_length)
-        self.unembedding = nn.Linear(head_size, vocab_size, bias=False)
+        self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length)
+        self.unembedding = nn.Linear(embedding_dim, vocab_size, bias=False)
         self._init_weights()
 
     def forward(
@@ -79,7 +80,7 @@ class AttentionLanguageModel(nn.Module):
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
-        h = self.attention(x)  # (B, T, H)
+        h = self.attention(x)  # (B, T, C)
         logits = self.unembedding(h)  # (B, T, V)
         if targets is None:
             return logits, None
@@ -104,6 +105,8 @@ class AttentionLanguageModel(nn.Module):
             start with numbers of size about 1, and after the sqrt(H)
             division the scores do too. Different positions get clearly
             different weights from the first step.
+          - The output projection from N(0, 1/C) too, for the same reason:
+            it keeps the attention output at about the size of its input.
           - W (the output layer) from N(0, OUTPUT_INIT_STD^2), so the
             starting logits are still close to zero and the loss still
             starts at ln(V).
@@ -113,6 +116,7 @@ class AttentionLanguageModel(nn.Module):
         """
         embedding_dim = self.token_embedding.embedding_dim
         nn.init.normal_(self.token_embedding.weight, mean=0.0, std=1.0)
-        for projection in (self.attention.query, self.attention.key, self.attention.value):
+        attention = self.attention
+        for projection in (attention.query, attention.key, attention.value, attention.output):
             nn.init.normal_(projection.weight, mean=0.0, std=1.0 / math.sqrt(embedding_dim))
         nn.init.normal_(self.unembedding.weight, mean=0.0, std=OUTPUT_INIT_STD)
