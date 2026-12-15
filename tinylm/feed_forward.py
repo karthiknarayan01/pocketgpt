@@ -40,9 +40,13 @@ class FeedForward(nn.Module):
             "linear". "linear" leaves out the activation, so the two linear
             layers collapse into one linear map. It's there to measure what
             the activation adds, with the exact same number of weights.
+        dropout: during training, the fraction of output numbers randomly
+            set to zero. 0 turns it off. It does nothing in eval mode.
     """
 
-    def __init__(self, embedding_dim: int, hidden_multiplier: int = 4, activation: str = "gelu") -> None:
+    def __init__(
+        self, embedding_dim: int, hidden_multiplier: int = 4, activation: str = "gelu", dropout: float = 0.0
+    ) -> None:
         super().__init__()
         if activation not in ACTIVATIONS:
             raise ValueError(f"unknown activation {activation!r}, expected one of {ACTIVATIONS}")
@@ -50,6 +54,7 @@ class FeedForward(nn.Module):
         self.activation = activation
         self.expand = nn.Linear(embedding_dim, hidden_dim)
         self.contract = nn.Linear(hidden_dim, embedding_dim)
+        self.dropout = nn.Dropout(dropout)
         self._init_weights()
 
     def forward(self, h: torch.Tensor) -> torch.Tensor:
@@ -67,7 +72,7 @@ class FeedForward(nn.Module):
             a = F.gelu(a)
         elif self.activation == "relu":
             a = F.relu(a)
-        return self.contract(a)  # (B, T, C)
+        return self.dropout(self.contract(a))  # (B, T, C)
 
     def _init_weights(self) -> None:
         """Keep the size of the vectors about the same on the way through.

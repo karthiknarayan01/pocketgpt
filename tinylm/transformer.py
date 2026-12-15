@@ -57,6 +57,10 @@ class TransformerLanguageModel(nn.Module):
             layer replaces x.
         norm: "pre" (GPT-2), "post" (the original transformer) or "none".
             Pre-norm also adds one final norm before the unembedding.
+        dropout: during training, the fraction of numbers randomly set to
+            zero after the embeddings, on the attention weights, and on what
+            each layer adds to x. 0 turns it off. model.eval() turns it off
+            too, so scoring and generation always use the full model.
     """
 
     def __init__(
@@ -70,16 +74,18 @@ class TransformerLanguageModel(nn.Module):
         feed_forward: str | None = "gelu",
         residual: bool = True,
         norm: str = "pre",
+        dropout: float = 0.0,
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
         self.context_length = context_length
         self.token_embedding = nn.Embedding(vocab_size, embedding_dim)
         self.position_encoding = make_position_encoding(position, context_length, embedding_dim)
+        self.embedding_dropout = nn.Dropout(dropout)
         # nn.ModuleList registers every block as a submodule, so their weights
         # show up in model.parameters(). A plain Python list would hide them.
         self.blocks = nn.ModuleList(
-            TransformerBlock(embedding_dim, num_heads, context_length, feed_forward, residual, norm)
+            TransformerBlock(embedding_dim, num_heads, context_length, feed_forward, residual, norm, dropout)
             for _ in range(num_layers)
         )
         self.final_norm = LayerNorm(embedding_dim) if norm == "pre" else None
@@ -103,6 +109,7 @@ class TransformerLanguageModel(nn.Module):
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
+        x = self.embedding_dropout(x)
         for block in self.blocks:
             x = block(x)  # (B, T, C)
         if self.final_norm is not None:

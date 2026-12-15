@@ -36,6 +36,8 @@ class TransformerBlock(nn.Module):
         residual: if True, each layer adds its output to x. If False, each
             layer replaces x with its output.
         norm: "pre", "post" or "none".
+        dropout: the dropout fraction used inside attention and the
+            feed-forward layer. 0 turns it off.
     """
 
     def __init__(
@@ -46,6 +48,7 @@ class TransformerBlock(nn.Module):
         feed_forward: str | None = "gelu",
         residual: bool = True,
         norm: str = "pre",
+        dropout: float = 0.0,
     ) -> None:
         super().__init__()
         if norm not in NORM_PLACEMENTS:
@@ -53,9 +56,11 @@ class TransformerBlock(nn.Module):
         self.residual = residual
         self.norm = norm
         use_norm = norm != "none"
-        self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length)
+        self.attention = MultiHeadCausalSelfAttention(embedding_dim, num_heads, context_length, dropout)
         self.attention_norm = LayerNorm(embedding_dim) if use_norm else None
-        self.feed_forward = None if feed_forward is None else FeedForward(embedding_dim, activation=feed_forward)
+        self.feed_forward = (
+            None if feed_forward is None else FeedForward(embedding_dim, activation=feed_forward, dropout=dropout)
+        )
         self.feed_forward_norm = LayerNorm(embedding_dim) if use_norm and feed_forward is not None else None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
