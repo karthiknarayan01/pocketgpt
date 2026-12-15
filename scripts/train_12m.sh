@@ -15,12 +15,16 @@
 #
 # Everything the run prints also goes to runs/12m/train.log. Checkpoints go
 # to runs/12m/latest.pt and runs/12m/best.pt.
+#
+# python -u turns off output buffering. Without it, Python holds back
+# printed lines when its output goes into a pipe (here, into tee), and they
+# only reach the log much later.
 set -euo pipefail
 
 run_dir=runs/12m
 mkdir -p "$run_dir"
 
-PYTHONPATH=. python scripts/train.py \
+PYTHONPATH=. python -u scripts/train.py \
     --model transformer \
     --data data/babylm_strict_small_train.txt \
     --val-data data/babylm_dev.txt \
