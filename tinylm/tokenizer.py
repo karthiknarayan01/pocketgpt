@@ -16,7 +16,11 @@ learn by itself that some bytes are only pieces of a bigger character.
 
 from __future__ import annotations
 
-from tinylm.bpe import load_bpe
+import json
+from pathlib import Path
+
+from tinylm.bpe import BPETokenizer
+from tinylm.cobpe import load_cobpe
 
 BYTE_VOCAB_SIZE = 256
 
@@ -46,7 +50,16 @@ class ByteTokenizer:
 
 
 def load_tokenizer(spec: str):
-    """Return the byte tokenizer for "byte", or the BPE tokenizer saved at path `spec`."""
+    """Return the byte tokenizer for "byte". Otherwise read the tokenizer file at path `spec`.
+
+    The file says which kind it is: "bpe" or "cobpe".
+    """
     if spec == "byte":
         return ByteTokenizer()
-    return load_bpe(spec)
+    data = json.loads(Path(spec).read_text(encoding="utf-8"))
+    kind = data.get("type")
+    if kind == "bpe":
+        return BPETokenizer(data["merges"])
+    if kind == "cobpe":
+        return load_cobpe(data)
+    raise ValueError(f"{spec} has unknown tokenizer type {kind!r}")
