@@ -47,7 +47,15 @@ def split_into_chunks(text: str) -> list[str]:
 
 
 def train_bpe(text: str, vocab_size: int) -> list[tuple[int, int]]:
-    """Learn vocab_size - 256 merges from `text` and return them in the order they were learned.
+    """Learn vocab_size - 256 merges from `text` and return them in the order they were learned."""
+    return train_bpe_on_chunks(Counter(split_into_chunks(text)), vocab_size)
+
+
+def train_bpe_on_chunks(chunk_counts: Counter[str], vocab_size: int) -> list[tuple[int, int]]:
+    """Learn merges from chunks that are already cut and counted. Merges never cross chunks.
+
+    train_bpe cuts the text with CHUNK_PATTERN first. The CoBPE tokenizer
+    cuts it its own way and calls this directly.
 
     Counting every pair in 54 MB of text after every merge would take hours
     in Python. Two shortcuts make it fast:
@@ -66,7 +74,6 @@ def train_bpe(text: str, vocab_size: int) -> list[tuple[int, int]]:
     """
     if vocab_size <= BYTE_TOKENS:
         raise ValueError(f"vocab_size must be above {BYTE_TOKENS}, got {vocab_size}")
-    chunk_counts = Counter(split_into_chunks(text))
     words = [list(chunk.encode("utf-8")) for chunk in chunk_counts]
     counts = list(chunk_counts.values())
 
@@ -158,7 +165,10 @@ class BPETokenizer:
 
     def save(self, path: str | Path) -> None:
         """Write the merges as JSON. That's all a BPE tokenizer needs to be rebuilt."""
-        Path(path).write_text(json.dumps({"type": "bpe", "merges": self.merges}), encoding="utf-8")
+        Path(path).write_text(json.dumps(self.to_dict()), encoding="utf-8")
+
+    def to_dict(self) -> dict:
+        return {"type": "bpe", "merges": self.merges}
 
     def _encode_chunk(self, chunk: str) -> list[int]:
         """Apply the merges in the order they were learned, the same way training built them.
