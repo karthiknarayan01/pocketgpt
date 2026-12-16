@@ -21,6 +21,7 @@ def training_settings():
         residual=True,
         norm="pre",
         dropout=0.1,
+        tie_embeddings=False,
     )
 
 
@@ -31,7 +32,7 @@ def test_a_loaded_model_writes_exactly_what_the_trained_one_did(tmp_path):
     optimizer = torch.optim.AdamW(trained.parameters())
     save_checkpoint(tmp_path / "best.pt", trained, optimizer, step=10, config=vars(settings), best_val=1.0)
 
-    loaded, context_length = load_model(tmp_path / "best.pt", torch.device("cpu"), vocab_size=256)
+    loaded, context_length, _ = load_model(tmp_path / "best.pt", torch.device("cpu"))
     trained.eval()
     prompt = torch.tensor([[10, 20, 30]])
     a = generate(trained, prompt, 20, generator=torch.Generator().manual_seed(5), context_length=8)
@@ -44,5 +45,5 @@ def test_a_loaded_model_is_in_eval_mode_so_dropout_is_off(tmp_path):
     settings = training_settings()
     model = build_model(settings, vocab_size=256)
     save_checkpoint(tmp_path / "best.pt", model, torch.optim.AdamW(model.parameters()), 0, vars(settings), 1.0)
-    loaded, _ = load_model(tmp_path / "best.pt", torch.device("cpu"), vocab_size=256)
+    loaded, _, _ = load_model(tmp_path / "best.pt", torch.device("cpu"))
     assert not loaded.training

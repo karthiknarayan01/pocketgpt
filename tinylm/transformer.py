@@ -61,6 +61,8 @@ class TransformerLanguageModel(nn.Module):
             zero after the embeddings, on the attention weights, and on what
             each layer adds to x. 0 turns it off. model.eval() turns it off
             too, so scoring and generation always use the full model.
+        tie_embeddings: if True, the output layer reuses the token embedding
+            matrix E instead of having its own. See _init_weights.
     """
 
     def __init__(
@@ -75,6 +77,7 @@ class TransformerLanguageModel(nn.Module):
         residual: bool = True,
         norm: str = "pre",
         dropout: float = 0.0,
+        tie_embeddings: bool = False,
     ) -> None:
         super().__init__()
         self.vocab_size = vocab_size
@@ -90,6 +93,11 @@ class TransformerLanguageModel(nn.Module):
         )
         self.final_norm = LayerNorm(embedding_dim) if norm == "pre" else None
         self.unembedding = nn.Linear(embedding_dim, vocab_size, bias=False)
+        self.tie_embeddings = tie_embeddings
+        if tie_embeddings:
+            # Both are (V, C) matrices. After this they are the same tensor,
+            # so a gradient from either use updates the one shared copy.
+            self.unembedding.weight = self.token_embedding.weight
         self._init_weights()
 
     def forward(
@@ -147,11 +155,23 @@ class TransformerLanguageModel(nn.Module):
         The same rule applies in every block. A learned position table, the
         feed-forward layers and the layer norms set their own starting
         weights. See LearnedPositionEmbedding, FeedForward and LayerNorm.
+
+        Tied embeddings are one matrix doing both jobs, so it can't start at
+        size 1 for the input and 0.02 for the output. It starts at 0.02,
+        like GPT-2, so the first guess is still uniform. That's fine for the
+        input side only with pre-norm: each block normalizes x before
+        attention reads it, so small embeddings no longer make every score
+        near zero.
+
+        With a BPE vocabulary of 8,192 and C = 384, E alone is 3.1M weights.
+        Tying saves another 3.1M that a separate output layer would cost.
         """
         embedding_dim = self.token_embedding.embedding_dim
-        nn.init.normal_(self.token_embedding.weight, mean=0.0, std=1.0)
+        embedding_std = OUTPUT_INIT_STD if self.tie_embeddings else 1.0
+        nn.init.normal_(self.token_embedding.weight, mean=0.0, std=embedding_std)
         for block in self.blocks:
             attention = block.attention
             for projection in (attention.query, attention.key, attention.value, attention.output):
                 nn.init.normal_(projection.weight, mean=0.0, std=1.0 / math.sqrt(embedding_dim))
-        nn.init.normal_(self.unembedding.weight, mean=0.0, std=OUTPUT_INIT_STD)
+        if not self.tie_embeddings:
+            nn.init.normal_(self.unembedding.weight, mean=0.0, std=OUTPUT_INIT_STD)

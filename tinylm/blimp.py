@@ -115,10 +115,21 @@ def sentence_log_probs(
     padded at the end. The causal mask means padding after a sentence can't
     change the scores of the sentence's own bytes, and a mask leaves the
     padded positions out of the sum.
+
+    The prefix can be more than one token for some tokenizers, so only the
+    targets after the prefix's own tokens are counted. And the sentence
+    must not merge into the prefix: if a tokenizer joined the newline with
+    the sentence's first letters, there'd be no clean line between "what
+    we gave the model" and "what we're scoring", so that's an error.
     """
+    prefix_ids = tokenizer.encode(SENTENCE_PREFIX)
+    first_scored = len(prefix_ids) - 1  # index in the targets of the sentence's first token
     totals = []
     for start in range(0, len(sentences), batch_size):
         encoded = [tokenizer.encode(SENTENCE_PREFIX + s) for s in sentences[start : start + batch_size]]
+        for ids, sentence in zip(encoded, sentences[start : start + batch_size]):
+            if ids[: len(prefix_ids)] != prefix_ids:
+                raise ValueError(f"the tokenizer merged the prefix into the sentence {sentence!r}")
         longest = max(len(ids) for ids in encoded) - 1
         if longest > context_length:
             raise ValueError(f"a sentence needs {longest} positions, but the model only has {context_length}")
@@ -129,7 +140,7 @@ def sentence_log_probs(
             n = len(ids) - 1
             inputs[row, :n] = torch.tensor(ids[:-1])
             targets[row, :n] = torch.tensor(ids[1:])
-            mask[row, :n] = 1.0
+            mask[row, first_scored:n] = 1.0
         logits, _ = model(inputs.to(device))
         log_probs = F.log_softmax(logits.float(), dim=-1)  # (B, T, V)
         picked = log_probs.gather(-1, targets.to(device).unsqueeze(-1)).squeeze(-1)  # (B, T)
