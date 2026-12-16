@@ -129,24 +129,32 @@ class TransformerLanguageModel(nn.Module):
         token_ids: torch.Tensor,
         extra_input: torch.Tensor | None = None,
         cache: KVCache | None = None,
+        padding: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Everything up to the unembedding: (B, T) ids -> (B, T, C) vectors.
 
         `extra_input` is an optional (B, T, C) tensor added to the token
         embeddings. CoBPE uses it for the modifier embeddings.
 
-        With a cache, the T tokens come right after the cache.length
-        positions it already holds. So they get position vectors from
-        cache.length onwards, and every block adds their keys and values
-        to its part of the cache.
+        With a cache, the T tokens go in the slots right after the
+        cache.length it already holds, and every block adds their keys and
+        values to its part of the cache. `padding` is an optional (B, T)
+        mask of padded tokens, for rows padded on the left. Each row's
+        position vectors count only its real tokens. See tinylm/kv_cache.py.
         """
-        start = 0 if cache is None else cache.length
         x = self.token_embedding(token_ids)  # (B, T, C)
         if extra_input is not None:
             x = x + extra_input
-        if self.position_encoding is not None:
+        if cache is not None:
+            batch, time = token_ids.shape[:2]
+            if padding is None:
+                padding = torch.zeros(batch, time, dtype=torch.bool, device=token_ids.device)
+            cache.mark_padding(padding)
+            if self.position_encoding is not None:
+                x = x + self.position_encoding.at(cache.positions(time))  # (B, T, C)
+        elif self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
-            x = x + self.position_encoding(token_ids.shape[1], start)
+            x = x + self.position_encoding(token_ids.shape[1])
         x = self.embedding_dropout(x)
         for i, block in enumerate(self.blocks):
             x = block(x, None if cache is None else cache.layers[i])  # (B, T, C)
