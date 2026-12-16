@@ -17,6 +17,7 @@ from torch import nn
 from scripts.train import build_model, pick_device
 from tinylm.checkpoint import load_checkpoint
 from tinylm.generate import generate
+from tinylm.bpe import BPETokenizer
 from tinylm.tokenizer import ByteTokenizer
 
 
@@ -24,8 +25,7 @@ def main() -> None:
     """Load the model, then print one sample per --samples."""
     args = parse_args()
     device = pick_device()
-    tokenizer = ByteTokenizer()
-    model, context_length = load_model(args.checkpoint, device, tokenizer.vocab_size)
+    model, context_length, tokenizer = load_model(args.checkpoint, device)
     print(f"loaded {args.checkpoint}: {sum(p.numel() for p in model.parameters()):,} parameters on {device}")
 
     prompt = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
@@ -45,22 +45,32 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def load_model(path: str, device: torch.device, vocab_size: int) -> tuple[nn.Module, int]:
-    """Rebuild the model from a checkpoint's settings, fill in its weights, and switch it to eval mode.
+def load_model(path: str, device: torch.device) -> tuple[nn.Module, int, ByteTokenizer | BPETokenizer]:
+    """Rebuild the model and its tokenizer from a checkpoint, fill in the weights, and switch to eval mode.
 
     A state_dict is only a table of named tensors. It doesn't say what kind
     of model they belong to. So we first build an empty model with the same
     settings the training run used, then copy the saved tensors into it by
     name. eval() turns off dropout.
 
-    Returns the model and its context length, which generation needs.
+    The tokenizer comes from the merges saved in the checkpoint, so the
+    original tokenizer file isn't needed. Checkpoints saved before the
+    tokenizer and tied-embedding options existed have neither setting, so
+    they fall back to bytes and separate embeddings, which is what they
+    were trained with.
+
+    Returns the model, its context length (generation needs it) and the
+    tokenizer.
     """
     checkpoint = load_checkpoint(path, device)
-    settings = argparse.Namespace(**checkpoint["config"])
-    model = build_model(settings, vocab_size).to(device)
+    config = {"tie_embeddings": False, "tokenizer_merges": None, **checkpoint["config"]}
+    settings = argparse.Namespace(**config)
+    merges = settings.tokenizer_merges
+    tokenizer = ByteTokenizer() if merges is None else BPETokenizer(merges)
+    model = build_model(settings, tokenizer.vocab_size).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
-    return model, settings.context_length
+    return model, settings.context_length, tokenizer
 
 
 if __name__ == "__main__":

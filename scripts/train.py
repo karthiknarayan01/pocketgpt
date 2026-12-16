@@ -22,7 +22,7 @@ from tinylm.generate import generate
 from tinylm.feed_forward import ACTIVATIONS
 from tinylm.layer_norm import NORM_PLACEMENTS
 from tinylm.positions import POSITION_KINDS
-from tinylm.tokenizer import ByteTokenizer
+from tinylm.tokenizer import load_tokenizer
 from tinylm.training import SCHEDULES, clip_gradients, learning_rate_at
 from tinylm.transformer import TransformerLanguageModel
 
@@ -32,12 +32,16 @@ def main() -> None:
     args = parse_args()
     torch.manual_seed(args.seed)
     device = pick_device()
-    tokenizer = ByteTokenizer()
+    tokenizer = load_tokenizer(args.tokenizer)
+    # Saved in every checkpoint, so the model can be loaded later without the
+    # original tokenizer file. None for the byte tokenizer, which has no merges.
+    args.tokenizer_merges = getattr(tokenizer, "merges", None)
 
     train_ids, val_ids = load_splits(args, tokenizer)
     print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
 
     model = build_model(args, tokenizer.vocab_size).to(device)
+    byte_lengths = torch.tensor(tokenizer.token_byte_lengths(), dtype=torch.long, device=device)
     resume_from = None
     if args.resume:
         resume_from = load_checkpoint(args.resume, device)
@@ -49,10 +53,11 @@ def main() -> None:
         else (
             f"{args.model} ({args.num_layers} layers, {args.num_heads} heads, {args.position} positions, "
             f"feed-forward {args.feed_forward}, residual {'on' if args.residual else 'off'}, norm {args.norm}, "
-            f"dropout {args.dropout})"
+            f"dropout {args.dropout}, {'tied' if args.tie_embeddings else 'separate'} embeddings)"
         )
     )
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
+    print(f"tokenizer: {args.tokenizer}, {tokenizer.vocab_size:,} tokens")
     print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
 
     started = time.perf_counter()
@@ -66,8 +71,11 @@ def main() -> None:
     # it, which can take longer than training. So it's opt-in.
     splits = (("train", train_ids), ("validation", val_ids)) if args.score_train_set else (("validation", val_ids),)
     for name, ids in splits:
-        result = evaluate_every_position(model, ids, device, args.context_length)
-        print(f"full {name} set: loss {result['loss']:.3f}  accuracy {result['accuracy']:.1%}")
+        result = evaluate_every_position(model, ids, device, args.context_length, byte_lengths)
+        print(
+            f"full {name} set: loss {result['loss']:.3f} per token  {result['bits_per_byte']:.4f} bits per byte  "
+            f"accuracy {result['accuracy']:.1%} per token"
+        )
 
     prompt = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
     out = generate(model, prompt, args.sample_tokens, temperature=args.temperature, context_length=args.context_length)
@@ -78,6 +86,12 @@ def main() -> None:
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=["bigram", "transformer"], default="transformer")
+    parser.add_argument(
+        "--tokenizer", default="byte", help='"byte", or the path of a BPE tokenizer saved by scripts/train_tokenizer.py'
+    )
+    parser.add_argument(
+        "--tie-embeddings", action="store_true", help="use the token embedding matrix as the output layer too"
+    )
     parser.add_argument("--data", required=True, help="UTF-8 text file to train on")
     parser.add_argument(
         "--val-data",
@@ -146,7 +160,7 @@ def pick_device() -> torch.device:
     return torch.device("cpu")
 
 
-def load_splits(args: argparse.Namespace, tokenizer: ByteTokenizer) -> tuple[torch.Tensor, torch.Tensor]:
+def load_splits(args: argparse.Namespace, tokenizer) -> tuple[torch.Tensor, torch.Tensor]:
     """Return (train_ids, val_ids).
 
     If a separate validation file is given, all of --data is used for
@@ -173,6 +187,7 @@ def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
         residual=args.residual,
         norm=args.norm,
         dropout=args.dropout,
+        tie_embeddings=args.tie_embeddings,
     )
 
 
@@ -288,9 +303,17 @@ def evaluate_every_position(
     ids: torch.Tensor,
     device: torch.device,
     context_length: int,
+    byte_lengths: torch.Tensor | None = None,
     windows_per_batch: int = 256,
 ) -> dict[str, float]:
     """Loss and accuracy over every next-token prediction in `ids`, not a random sample.
+
+    Loss per token can't be compared between tokenizers. A BPE token covers
+    about 4 bytes, so predicting one is a harder guess than predicting one
+    byte, and its loss is naturally higher. `byte_lengths[t]` says how many
+    bytes token t stands for. With it, the total loss is also reported as
+    bits per byte: the total loss in bits, divided by the bytes of text the
+    targets cover. That number means the same thing for any tokenizer.
 
     This is the number we report. A text of N tokens has N - 1 predictions
     to score. We cut the text into windows of `context_length` inputs that
@@ -323,13 +346,19 @@ def evaluate_every_position(
 
     total_loss = 0.0
     total_correct = 0
+    total_bytes = 0
     for x, y in batches:
         x, y = x.to(device), y.to(device)
         logits, loss = model(x, y)
         total_loss += loss.item() * y.numel()
         total_correct += (logits.argmax(dim=-1) == y).sum().item()
+        if byte_lengths is not None:
+            total_bytes += byte_lengths[y].sum().item()
     model.train()
-    return {"loss": total_loss / total, "accuracy": total_correct / total}
+    result = {"loss": total_loss / total, "accuracy": total_correct / total}
+    if byte_lengths is not None:
+        result["bits_per_byte"] = total_loss / math.log(2) / total_bytes
+    return result
 
 
 if __name__ == "__main__":

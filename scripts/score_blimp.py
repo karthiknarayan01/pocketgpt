@@ -16,15 +16,13 @@ import json
 from scripts.sample import load_model
 from scripts.train import pick_device
 from tinylm.blimp import load_pairs, score_pairs
-from tinylm.tokenizer import ByteTokenizer
 
 
 def main() -> None:
     """Load the model and the pairs, score them, and print the results."""
     args = parse_args()
     device = pick_device()
-    tokenizer = ByteTokenizer()
-    model, context_length = load_model(args.checkpoint, device, tokenizer.vocab_size)
+    model, context_length, tokenizer = load_model(args.checkpoint, device)
     pairs = load_pairs(args.data)
     print(f"scoring {len(pairs):,} pairs from {args.data} on {device}", flush=True)
 

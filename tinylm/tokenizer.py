@@ -16,6 +16,8 @@ learn by itself that some bytes are only pieces of a bigger character.
 
 from __future__ import annotations
 
+from tinylm.bpe import load_bpe
+
 BYTE_VOCAB_SIZE = 256
 
 
@@ -37,3 +39,14 @@ class ByteTokenizer:
         This way we can always print what a half-trained model writes.
         """
         return bytes(token_ids).decode("utf-8", errors="replace")
+
+    def token_byte_lengths(self) -> list[int]:
+        """How many bytes of text each token id stands for. Always 1 here."""
+        return [1] * self.vocab_size
+
+
+def load_tokenizer(spec: str):
+    """Return the byte tokenizer for "byte", or the BPE tokenizer saved at path `spec`."""
+    if spec == "byte":
+        return ByteTokenizer()
+    return load_bpe(spec)
