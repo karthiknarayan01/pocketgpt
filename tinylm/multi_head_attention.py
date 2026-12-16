@@ -95,7 +95,8 @@ class MultiHeadCausalSelfAttention(nn.Module):
         v = self._split_heads(self.value(x))  # (B, N, T, H)
         if cache is not None:
             k, v = cache.append(k, v)  # (B, N, S, H), with S = earlier positions + T
-        weights = self.weight_dropout(self._weights(q, k))  # (B, N, T, S)
+        padding = None if cache is None else cache.padding[:, : k.shape[2]]
+        weights = self.weight_dropout(self._weights(q, k, padding))  # (B, N, T, S)
         per_head = weights @ v  # (B, N, T, H)
         # Put the heads back side by side: (B, N, T, H) -> (B, T, N, H) -> (B, T, C).
         # transpose only changes how the numbers are read, not where they sit
@@ -114,19 +115,29 @@ class MultiHeadCausalSelfAttention(nn.Module):
         """
         return self._weights(self._split_heads(self.query(x)), self._split_heads(self.key(x)))
 
-    def _weights(self, q: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
+    def _weights(self, q: torch.Tensor, k: torch.Tensor, padding: torch.Tensor | None = None) -> torch.Tensor:
         """Attention weights for T queries over S keys. (B, N, T, H) and (B, N, S, H) -> (B, N, T, S).
 
         Without a cache, S = T. With one, the T queries are the last T of
         the S positions. So query i sits at position S - T + i, and it may
         look at keys 0 to S - T + i. Those are rows S - T to S - 1 of the
         full causal mask, cut to its first S columns.
+
+        `padding` is an optional (B, S) mask of padded slots. No query looks
+        at a padded key, except a padded query at itself. Without that one
+        exception, a padded query would have nothing at all to look at, and
+        softmax of all -inf is NaN. Its output is thrown away anyway, but a
+        NaN value would leak into real rows through 0 x NaN = NaN.
         """
         time, total = q.shape[2], k.shape[2]
         if total > self.context_length:
             raise ValueError(f"got {total} positions, but this layer was built for at most {self.context_length}")
         scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_size)  # (B, N, T, S)
-        allowed = self.causal_mask[total - time : total, :total]
+        allowed = self.causal_mask[total - time : total, :total]  # (T, S)
+        if padding is not None:
+            query_slots = torch.arange(total - time, total, device=q.device)[:, None]  # (T, 1)
+            is_self = query_slots == torch.arange(total, device=q.device)[None, :]  # (T, S)
+            allowed = allowed & (~padding[:, None, None, :] | is_self)  # (B, 1, T, S)
         scores = scores.masked_fill(~allowed, float("-inf"))
         return F.softmax(scores, dim=-1)
 

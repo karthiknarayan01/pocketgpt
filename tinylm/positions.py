@@ -63,6 +63,10 @@ class LearnedPositionEmbedding(nn.Module):
         positions = torch.arange(start, start + time, device=self.table.weight.device)
         return self.table(positions)
 
+    def at(self, positions: torch.Tensor) -> torch.Tensor:
+        """The vectors for any (B, T) tensor of position ids. (B, T, C)."""
+        return self.table(positions)
+
 
 class SinusoidalPositionEncoding(nn.Module):
     """Fixed position vectors made of sine and cosine waves. Nothing here is trained.
@@ -107,3 +111,7 @@ class SinusoidalPositionEncoding(nn.Module):
         if start + time > len(self.table):
             raise IndexError(f"positions up to {start + time - 1} asked for, but the table has {len(self.table)}")
         return self.table[start : start + time]
+
+    def at(self, positions: torch.Tensor) -> torch.Tensor:
+        """The vectors for any (B, T) tensor of position ids. (B, T, C)."""
+        return self.table[positions]

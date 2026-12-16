@@ -73,10 +73,12 @@ class CoBPELanguageModel(nn.Module):
             return logits, None
         return logits, -self._log_probs(hidden, logits, targets).mean()
 
-    def hidden_states(self, rows: torch.Tensor, cache: KVCache | None = None) -> torch.Tensor:
-        """(B, T, 1 + G) rows -> (B, T, C), the input to both output layers. `cache` works as in the backbone."""
+    def hidden_states(
+        self, rows: torch.Tensor, cache: KVCache | None = None, padding: torch.Tensor | None = None
+    ) -> torch.Tensor:
+        """(B, T, 1 + G) rows -> (B, T, C), the input to both output layers. `cache` and `padding` work as in the backbone."""
         modifiers = self.modifier_embedding(rows[..., 1:])
-        return self.backbone.hidden_states(rows[..., 0], extra_input=modifiers, cache=cache)
+        return self.backbone.hidden_states(rows[..., 0], extra_input=modifiers, cache=cache, padding=padding)
 
     def new_cache(self, batch_size: int) -> KVCache:
         """An empty KV cache. The blocks are the backbone's, so the cache is too."""

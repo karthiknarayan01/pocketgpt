@@ -37,6 +37,18 @@ Shapes. For each of the L blocks there's one LayerCache with two buffers:
 Only the first `length` positions are filled. The buffers are made at full
 size once, so appending is a copy into place and never a reallocation.
 
+Batches of different lengths. To write several sequences side by side,
+the shorter prompts are padded on the left, so every row ends at the same
+slot and the next token goes in the same place for all of them:
+
+    slot      0     1     2     3
+    row 0:    The   cat   sat   on        no padding
+    row 1:    pad   pad   Hi    there     2 slots of padding
+
+KVCache.padding marks the padded slots. Attention never looks at them,
+and positions count only real tokens, so "Hi" is at position 0 in row 1,
+exactly as if it had been written alone.
+
 Memory: 2 x L x B x N x max_length x H numbers. For the 12M model, with
 L = 7, N = 6, H = 64 and a window of 256, that's 2 x 7 x 6 x 256 x 64 =
 1.4M numbers per sequence, or 5.5 MB in float32.
@@ -73,6 +85,9 @@ class LayerCache:
         self.values = torch.zeros(shape, device=device, dtype=dtype)
         self.max_length = max_length
         self.length = 0
+        # (B, max_length), True at padded slots. Shared by every layer of a
+        # KVCache, which sets it. See KVCache.
+        self.padding = torch.zeros(batch_size, max_length, dtype=torch.bool, device=device)
 
     def append(self, keys: torch.Tensor, values: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         """Store the new positions' keys and values, and return everything stored so far.
@@ -98,12 +113,15 @@ class KVCache:
     """One LayerCache per transformer block.
 
     Every block sees the same positions, so all of them always hold the
-    same number. `length` is that number. It's also the position index of
-    the next token, which the position encoding needs.
+    same number. `length` is that number: the slot the next token goes in.
+
+    `padding` is (B, max_length), True at padded slots. All layers share
+    this one tensor.
     """
 
     def __init__(self, layers: list[LayerCache]) -> None:
         self.layers = layers
+        self._share_padding(layers[0].padding)
 
     @property
     def length(self) -> int:
@@ -113,7 +131,39 @@ class KVCache:
     def max_length(self) -> int:
         return self.layers[0].max_length
 
+    @property
+    def batch_size(self) -> int:
+        return self.padding.shape[0]
+
     def reset(self) -> None:
         """Forget everything. The buffers stay, so the next prompt fills them in place."""
         for layer in self.layers:
             layer.length = 0
+        self.padding.zero_()
+
+    def mark_padding(self, padding: torch.Tensor) -> None:
+        """Record which of the next t slots are padding. (B, t) bool. Call before running them."""
+        self.padding[:, self.length : self.length + padding.shape[1]] = padding
+
+    def positions(self, time: int) -> torch.Tensor:
+        """Position ids for the next `time` slots, counting real tokens only. (B, time).
+
+        Slot j's position is how many real tokens come before it. A padded
+        slot gets the position of the next real token. It's never looked
+        at, so any position would do.
+        """
+        end = self.length + time
+        real_before = (~self.padding[:, :end]).long().cumsum(dim=1) - (~self.padding[:, :end]).long()
+        return real_before[:, self.length :]
+
+    def keep_rows(self, rows: torch.Tensor) -> None:
+        """Keep only these rows of the batch, in this order. Used when some sequences finish early."""
+        for layer in self.layers:
+            layer.keys = layer.keys[rows]
+            layer.values = layer.values[rows]
+        self._share_padding(self.padding[rows])
+
+    def _share_padding(self, padding: torch.Tensor) -> None:
+        self.padding = padding
+        for layer in self.layers:
+            layer.padding = padding
