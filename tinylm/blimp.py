@@ -30,6 +30,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from tinylm.cobpe_model import CoBPELanguageModel
 from tinylm.tokenizer import ByteTokenizer
 
 # What the model sees before each sentence. A newline is how every line
@@ -133,16 +134,30 @@ def sentence_log_probs(
         longest = max(len(ids) for ids in encoded) - 1
         if longest > context_length:
             raise ValueError(f"a sentence needs {longest} positions, but the model only has {context_length}")
-        inputs = torch.zeros(len(encoded), longest, dtype=torch.long)
-        targets = torch.zeros(len(encoded), longest, dtype=torch.long)
+        # () for token ids, (1 + G,) for CoBPE rows. Padding is all zeros:
+        # base 0 with every modifier "nothing here".
+        row_shape = torch.tensor(encoded[0]).shape[1:]
+        inputs = torch.zeros(len(encoded), longest, *row_shape, dtype=torch.long)
+        targets = torch.zeros(len(encoded), longest, *row_shape, dtype=torch.long)
         mask = torch.zeros(len(encoded), longest)
         for row, ids in enumerate(encoded):
             n = len(ids) - 1
             inputs[row, :n] = torch.tensor(ids[:-1])
             targets[row, :n] = torch.tensor(ids[1:])
             mask[row, first_scored:n] = 1.0
-        logits, _ = model(inputs.to(device))
-        log_probs = F.log_softmax(logits.float(), dim=-1)  # (B, T, V)
-        picked = log_probs.gather(-1, targets.to(device).unsqueeze(-1)).squeeze(-1)  # (B, T)
+        picked = target_log_probs(model, inputs.to(device), targets.to(device))  # (B, T)
         totals.append((picked * mask.to(device)).sum(dim=1).cpu())
     return torch.cat(totals)
+
+
+def target_log_probs(model: nn.Module, inputs: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
+    """log P(target) at every position. (B, T).
+
+    For a CoBPE model, a target is a whole position, so its log-probability
+    is the base's plus every modifier's. The model works that out itself.
+    """
+    if isinstance(model, CoBPELanguageModel):
+        return model.target_log_probs(inputs, targets)
+    logits, _ = model(inputs)
+    log_probs = F.log_softmax(logits.float(), dim=-1)  # (B, T, V)
+    return log_probs.gather(-1, targets.unsqueeze(-1)).squeeze(-1)

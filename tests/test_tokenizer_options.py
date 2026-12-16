@@ -4,6 +4,7 @@ import pytest
 import torch
 
 from scripts.train import evaluate_every_position
+from tinylm.data import position_byte_lengths
 from tinylm.blimp import MinimalPair, score_pairs
 from tinylm.bpe import BPETokenizer, train_bpe
 from tinylm.tokenizer import ByteTokenizer, load_tokenizer
@@ -56,8 +57,7 @@ def test_both_uses_of_a_tied_matrix_send_it_gradient():
 def test_bits_per_byte_for_the_byte_tokenizer_is_just_the_loss_in_bits():
     model = make_model(vocab_size=256, tie_embeddings=False).eval()
     ids = torch.randint(0, 256, (100,))
-    lengths = torch.ones(256, dtype=torch.long)
-    result = evaluate_every_position(model, ids, CPU, context_length=32, byte_lengths=lengths)
+    result = evaluate_every_position(model, ids, CPU, context_length=32, position_bytes=torch.ones(100))
     assert result["bits_per_byte"] == pytest.approx(result["loss"] / math.log(2))
 
 
@@ -66,9 +66,23 @@ def test_bits_per_byte_divides_by_the_bytes_the_targets_cover():
     # text, so bits per byte is a quarter of bits per token.
     model = make_model(vocab_size=300, tie_embeddings=False).eval()
     ids = torch.randint(0, 300, (100,))
-    lengths = torch.full((300,), 4, dtype=torch.long)
-    result = evaluate_every_position(model, ids, CPU, context_length=32, byte_lengths=lengths)
+    result = evaluate_every_position(model, ids, CPU, context_length=32, position_bytes=torch.full((100,), 4))
     assert result["bits_per_byte"] == pytest.approx(result["loss"] / math.log(2) / 4)
+
+
+def test_bits_per_byte_leaves_out_the_first_position_which_is_never_a_target():
+    model = make_model(vocab_size=300, tie_embeddings=False).eval()
+    ids = torch.randint(0, 300, (100,))
+    position_bytes = torch.full((100,), 4)
+    position_bytes[0] = 1000
+    result = evaluate_every_position(model, ids, CPU, context_length=32, position_bytes=position_bytes)
+    assert result["bits_per_byte"] == pytest.approx(result["loss"] / math.log(2) / 4)
+
+
+def test_position_byte_lengths_for_bpe_follow_the_tokens():
+    tokenizer = BPETokenizer(train_bpe("the cat sat " * 20, vocab_size=280))
+    ids = torch.tensor(tokenizer.encode("the cat sat on it"))
+    assert position_byte_lengths(tokenizer, ids).sum().item() == len("the cat sat on it")
 
 
 def test_blimp_scoring_works_with_a_bpe_tokenizer():

@@ -17,8 +17,9 @@ from torch import nn
 
 from tinylm.bigram import BigramLanguageModel
 from tinylm.checkpoint import load_checkpoint, save_checkpoint
-from tinylm.data import load_token_ids, sample_batch, split_train_val
-from tinylm.generate import generate
+from tinylm.cobpe_model import CoBPELanguageModel
+from tinylm.data import load_token_ids, position_byte_lengths, sample_batch, split_train_val
+from tinylm.generate import write_text
 from tinylm.feed_forward import ACTIVATIONS
 from tinylm.layer_norm import NORM_PLACEMENTS
 from tinylm.positions import POSITION_KINDS
@@ -34,14 +35,13 @@ def main() -> None:
     device = pick_device()
     tokenizer = load_tokenizer(args.tokenizer)
     # Saved in every checkpoint, so the model can be loaded later without the
-    # original tokenizer file. None for the byte tokenizer, which has no merges.
-    args.tokenizer_merges = getattr(tokenizer, "merges", None)
+    # original tokenizer file.
+    args.tokenizer_state = tokenizer.to_dict()
 
     train_ids, val_ids = load_splits(args, tokenizer)
-    print(f"train: {len(train_ids):,} tokens   val: {len(val_ids):,} tokens")
+    print(f"train: {len(train_ids):,} positions   val: {len(val_ids):,} positions")
 
-    model = build_model(args, tokenizer.vocab_size).to(device)
-    byte_lengths = torch.tensor(tokenizer.token_byte_lengths(), dtype=torch.long, device=device)
+    model = build_model(args, tokenizer.vocab_size, getattr(tokenizer, "group_sizes", None)).to(device)
     resume_from = None
     if args.resume:
         resume_from = load_checkpoint(args.resume, device)
@@ -57,8 +57,11 @@ def main() -> None:
         )
     )
     print(f"model: {label}   parameters: {sum(p.numel() for p in model.parameters()):,}")
-    print(f"tokenizer: {args.tokenizer}, {tokenizer.vocab_size:,} tokens")
-    print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}")
+    print(f"tokenizer: {args.tokenizer} ({args.tokenizer_state['type']}), {tokenizer.vocab_size:,} tokens")
+    print(f"loss of a uniform guess, ln({tokenizer.vocab_size}) = {math.log(tokenizer.vocab_size):.3f}", end="")
+    if isinstance(model, CoBPELanguageModel):
+        print(f", plus ln of each modifier group's size = {uniform_guess_loss(model):.3f} in all", end="")
+    print()
 
     started = time.perf_counter()
     train(model, train_ids, val_ids, args, device, resume_from)
@@ -71,23 +74,25 @@ def main() -> None:
     # it, which can take longer than training. So it's opt-in.
     splits = (("train", train_ids), ("validation", val_ids)) if args.score_train_set else (("validation", val_ids),)
     for name, ids in splits:
-        result = evaluate_every_position(model, ids, device, args.context_length, byte_lengths)
+        result = evaluate_every_position(
+            model, ids, device, args.context_length, position_byte_lengths(tokenizer, ids)
+        )
         print(
             f"full {name} set: loss {result['loss']:.3f} per token  {result['bits_per_byte']:.4f} bits per byte  "
             f"accuracy {result['accuracy']:.1%} per token"
         )
 
-    prompt = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
-    out = generate(model, prompt, args.sample_tokens, temperature=args.temperature, context_length=args.context_length)
     print("--- sample ---")
-    print(tokenizer.decode(out[0].tolist()))
+    print(write_text(model, tokenizer, args.prompt, args.sample_tokens, device, args.temperature, args.context_length))
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--model", choices=["bigram", "transformer"], default="transformer")
     parser.add_argument(
-        "--tokenizer", default="byte", help='"byte", or the path of a BPE tokenizer saved by scripts/train_tokenizer.py'
+        "--tokenizer",
+        default="byte",
+        help='"byte", or the path of a BPE or CoBPE tokenizer saved by scripts/train_tokenizer.py',
     )
     parser.add_argument(
         "--tie-embeddings", action="store_true", help="use the token embedding matrix as the output layer too"
@@ -172,12 +177,20 @@ def load_splits(args: argparse.Namespace, tokenizer) -> tuple[torch.Tensor, torc
     return token_ids, load_token_ids(args.val_data, tokenizer)
 
 
-def build_model(args: argparse.Namespace, vocab_size: int) -> nn.Module:
-    """Create the model named by --model."""
+def build_model(args: argparse.Namespace, vocab_size: int, group_sizes: list[int] | None = None) -> nn.Module:
+    """Create the model named by --model. With modifier group sizes, that's the CoBPE version of the transformer."""
     if args.model == "bigram":
+        if group_sizes is not None:
+            raise ValueError("the bigram model can't read CoBPE positions; use --model transformer")
         return BigramLanguageModel(vocab_size, args.embedding_dim)
-    return TransformerLanguageModel(
+    model_class = TransformerLanguageModel
+    extra = ()
+    if group_sizes is not None:
+        model_class = CoBPELanguageModel
+        extra = (group_sizes,)
+    return model_class(
         vocab_size,
+        *extra,
         args.embedding_dim,
         args.num_heads,
         args.context_length,
@@ -277,8 +290,9 @@ def estimate_loss(
     This is the quick check we print during training. The loss of one batch
     jumps around depending on which windows we happened to pick, so we
     average over many batches. Accuracy is how often the model's top-scoring
-    token is the real next token. `no_grad` tells PyTorch not to keep track
-    of anything for backward, since we aren't training here.
+    token is the real next token. For CoBPE it's how often the top base is
+    the real next base, modifiers aside. `no_grad` tells PyTorch not to
+    keep track of anything for backward, since we aren't training here.
     """
     model.eval()
     result = {}
@@ -290,7 +304,7 @@ def estimate_loss(
             x, y = x.to(device), y.to(device)
             logits, loss = model(x, y)
             total_loss += loss.item()
-            total_correct += (logits.argmax(dim=-1) == y).float().mean().item()
+            total_correct += (logits.argmax(dim=-1) == base_tokens(y)).float().mean().item()
         result[f"{name}_loss"] = total_loss / args.eval_batches
         result[f"{name}_accuracy"] = total_correct / args.eval_batches
     model.train()
@@ -303,17 +317,22 @@ def evaluate_every_position(
     ids: torch.Tensor,
     device: torch.device,
     context_length: int,
-    byte_lengths: torch.Tensor | None = None,
+    position_bytes: torch.Tensor | None = None,
     windows_per_batch: int = 256,
 ) -> dict[str, float]:
     """Loss and accuracy over every next-token prediction in `ids`, not a random sample.
 
     Loss per token can't be compared between tokenizers. A BPE token covers
-    about 4 bytes, so predicting one is a harder guess than predicting one
-    byte, and its loss is naturally higher. `byte_lengths[t]` says how many
-    bytes token t stands for. With it, the total loss is also reported as
-    bits per byte: the total loss in bits, divided by the bytes of text the
-    targets cover. That number means the same thing for any tokenizer.
+    about 3 bytes, so predicting one is a harder guess than predicting one
+    byte, and its loss is naturally higher. `position_bytes[i]` says how
+    many bytes position i of `ids` stands for. With it, the total loss is
+    also reported as bits per byte: the total loss in bits, divided by the
+    bytes of text the targets cover. That number means the same thing for
+    any tokenizer.
+
+    `ids` can also be CoBPE rows, (N, 1 + G). Then each window is
+    (T, 1 + G), the loss is for whole positions, base and modifiers
+    together, and the accuracy is for the base only.
 
     This is the number we report. A text of N tokens has N - 1 predictions
     to score. We cut the text into windows of `context_length` inputs that
@@ -335,8 +354,9 @@ def evaluate_every_position(
     total = len(ids) - 1
     full_windows = total // context_length
     covered = full_windows * context_length
-    x_all = ids[:covered].view(full_windows, context_length)
-    y_all = ids[1 : covered + 1].view(full_windows, context_length)
+    row_shape = ids.shape[1:]  # () for token ids, (1 + G,) for CoBPE rows
+    x_all = ids[:covered].view(full_windows, context_length, *row_shape)
+    y_all = ids[1 : covered + 1].view(full_windows, context_length, *row_shape)
     batches = [
         (x_all[i : i + windows_per_batch], y_all[i : i + windows_per_batch])
         for i in range(0, full_windows, windows_per_batch)
@@ -346,19 +366,28 @@ def evaluate_every_position(
 
     total_loss = 0.0
     total_correct = 0
-    total_bytes = 0
     for x, y in batches:
-        x, y = x.to(device), y.to(device)
+        x, y = x.long().to(device), y.long().to(device)
         logits, loss = model(x, y)
-        total_loss += loss.item() * y.numel()
-        total_correct += (logits.argmax(dim=-1) == y).sum().item()
-        if byte_lengths is not None:
-            total_bytes += byte_lengths[y].sum().item()
+        base = base_tokens(y)
+        total_loss += loss.item() * base.numel()
+        total_correct += (logits.argmax(dim=-1) == base).sum().item()
     model.train()
     result = {"loss": total_loss / total, "accuracy": total_correct / total}
-    if byte_lengths is not None:
-        result["bits_per_byte"] = total_loss / math.log(2) / total_bytes
+    if position_bytes is not None:
+        target_bytes = position_bytes[1:].sum().item()  # every position but the first is a target
+        result["bits_per_byte"] = total_loss / math.log(2) / target_bytes
     return result
+
+
+def base_tokens(targets: torch.Tensor) -> torch.Tensor:
+    """The token ids to check accuracy against: the targets, or for CoBPE rows their base column."""
+    return targets[..., 0] if targets.dim() == 3 else targets
+
+
+def uniform_guess_loss(model: CoBPELanguageModel) -> float:
+    """The loss of a CoBPE model that hasn't learned anything: ln V for the base, plus ln K_g for every group."""
+    return math.log(model.vocab_size) + sum(math.log(size) for size in model.group_sizes)
 
 
 if __name__ == "__main__":
