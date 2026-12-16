@@ -27,7 +27,7 @@ from torch import nn
 def save_checkpoint(
     path: str | Path,
     model: nn.Module,
-    optimizer: torch.optim.Optimizer,
+    optimizer: torch.optim.Optimizer | None,
     step: int,
     config: dict[str, Any],
     best_val: float,
@@ -39,6 +39,9 @@ def save_checkpoint(
     sees either the old checkpoint or the new one, never a mix. So if the
     machine dies in the middle of saving, the last good checkpoint is still
     there.
+
+    `optimizer` can be None for a model that won't be trained any more,
+    like an int8 copy. Then the file holds no optimizer state.
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -46,7 +49,7 @@ def save_checkpoint(
     torch.save(
         {
             "model": model.state_dict(),
-            "optimizer": optimizer.state_dict(),
+            "optimizer": None if optimizer is None else optimizer.state_dict(),
             "step": step,
             "config": config,
             "best_val": best_val,

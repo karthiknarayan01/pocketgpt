@@ -17,6 +17,7 @@ from torch import nn
 from scripts.train import build_model, pick_device
 from tinylm.checkpoint import load_checkpoint
 from tinylm.generate import write_text
+from tinylm.quantize import quantize_model
 from tinylm.tokenizer import tokenizer_from_dict
 
 
@@ -65,7 +66,7 @@ def load_model(path: str, device: torch.device) -> tuple[nn.Module, int, object]
     tokenizer and tied-embedding options existed have neither setting, so
     they fall back to bytes and separate embeddings, which is what they
     were trained with. Checkpoints from the first BPE version saved only
-    the merges.
+    the merges. An int8 checkpoint says so in its settings.
 
     Returns the model, its context length (generation needs it) and the
     tokenizer.
@@ -75,6 +76,10 @@ def load_model(path: str, device: torch.device) -> tuple[nn.Module, int, object]
     settings = argparse.Namespace(**config)
     tokenizer = tokenizer_from_dict(saved_tokenizer(config))
     model = build_model(settings, tokenizer.vocab_size, getattr(tokenizer, "group_sizes", None)).to(device)
+    if config.get("quantized"):
+        # Swap in the int8 layers first, so the saved int8 numbers have
+        # somewhere to go. See scripts/quantize.py.
+        quantize_model(model, config["quantized"])
     model.load_state_dict(checkpoint["model"])
     model.eval()
     return model, settings.context_length, tokenizer
