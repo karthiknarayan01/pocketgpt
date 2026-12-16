@@ -5,6 +5,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from tinylm.cached_generate import generate_cached
 from tinylm.cobpe_model import CoBPELanguageModel, generate_rows
 
 
@@ -69,14 +70,20 @@ def write_text(
     device: torch.device,
     temperature: float = 1.0,
     context_length: int | None = None,
+    use_cache: bool = True,
 ) -> str:
     """Encode the prompt, sample `max_new_tokens` more positions, and decode everything.
 
-    A CoBPE model picks a base and its modifiers at each position, so it has
-    its own loop, generate_rows. Every other model uses generate.
+    Transformers use the KV cache unless use_cache is False. See
+    tinylm/cached_generate.py. The bigram model has no attention, so there's
+    nothing to cache, and it always uses the plain loop. A CoBPE model picks
+    a base and its modifiers at each position, so without the cache it has
+    its own plain loop, generate_rows.
     """
     prompt_ids = torch.tensor([tokenizer.encode(prompt)], dtype=torch.long, device=device)
-    if isinstance(model, CoBPELanguageModel):
+    if use_cache and hasattr(model, "new_cache"):
+        out = generate_cached(model, prompt_ids, max_new_tokens, temperature=temperature)
+    elif isinstance(model, CoBPELanguageModel):
         out = generate_rows(model, prompt_ids, max_new_tokens, temperature=temperature)
     else:
         out = generate(model, prompt_ids, max_new_tokens, temperature=temperature, context_length=context_length)

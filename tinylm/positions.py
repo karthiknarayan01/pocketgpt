@@ -58,9 +58,9 @@ class LearnedPositionEmbedding(nn.Module):
         self.table = nn.Embedding(context_length, embedding_dim)
         nn.init.normal_(self.table.weight, mean=0.0, std=LEARNED_INIT_STD)
 
-    def forward(self, time: int) -> torch.Tensor:
-        """Return the (time, C) vectors for positions 0 to time - 1."""
-        positions = torch.arange(time, device=self.table.weight.device)
+    def forward(self, time: int, start: int = 0) -> torch.Tensor:
+        """Return the (time, C) vectors for positions start to start + time - 1."""
+        positions = torch.arange(start, start + time, device=self.table.weight.device)
         return self.table(positions)
 
 
@@ -102,6 +102,8 @@ class SinusoidalPositionEncoding(nn.Module):
         # the optimizer never sees it.
         self.register_buffer("table", table, persistent=False)
 
-    def forward(self, time: int) -> torch.Tensor:
-        """Return the (time, C) vectors for positions 0 to time - 1."""
-        return self.table[:time]
+    def forward(self, time: int, start: int = 0) -> torch.Tensor:
+        """Return the (time, C) vectors for positions start to start + time - 1."""
+        if start + time > len(self.table):
+            raise IndexError(f"positions up to {start + time - 1} asked for, but the table has {len(self.table)}")
+        return self.table[start : start + time]

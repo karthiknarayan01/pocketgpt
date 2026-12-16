@@ -27,6 +27,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from tinylm.kv_cache import KVCache
 from tinylm.modifiers import ModifierEmbedding, ModifierHead
 from tinylm.transformer import TransformerLanguageModel
 
@@ -72,9 +73,14 @@ class CoBPELanguageModel(nn.Module):
             return logits, None
         return logits, -self._log_probs(hidden, logits, targets).mean()
 
-    def hidden_states(self, rows: torch.Tensor) -> torch.Tensor:
-        """(B, T, 1 + G) rows -> (B, T, C), the input to both output layers."""
-        return self.backbone.hidden_states(rows[..., 0], extra_input=self.modifier_embedding(rows[..., 1:]))
+    def hidden_states(self, rows: torch.Tensor, cache: KVCache | None = None) -> torch.Tensor:
+        """(B, T, 1 + G) rows -> (B, T, C), the input to both output layers. `cache` works as in the backbone."""
+        modifiers = self.modifier_embedding(rows[..., 1:])
+        return self.backbone.hidden_states(rows[..., 0], extra_input=modifiers, cache=cache)
+
+    def new_cache(self, batch_size: int) -> KVCache:
+        """An empty KV cache. The blocks are the backbone's, so the cache is too."""
+        return self.backbone.new_cache(batch_size)
 
     def modifier_logits(self, hidden: torch.Tensor, bases: torch.Tensor) -> list[torch.Tensor]:
         """Scores for each group's values, given the hidden states (..., C) and the bases (...) they're for."""
@@ -130,11 +136,18 @@ def generate_rows(
     rows = prompt_rows
     for _ in range(max_new_positions):
         hidden = model.hidden_states(rows[:, -model.context_length :])[:, -1]  # (B, C)
-        base = draw(model.backbone.unembedding(hidden), temperature, generator)  # (B,)
-        values = [draw(scores, temperature, generator) for scores in model.modifier_logits(hidden, base)]
-        new_row = torch.stack([base, *values], dim=-1)  # (B, 1 + G)
+        new_row = draw_row(model, hidden, temperature, generator)  # (B, 1 + G)
         rows = torch.cat([rows, new_row[:, None, :]], dim=1)
     return rows
+
+
+def draw_row(
+    model: CoBPELanguageModel, hidden: torch.Tensor, temperature: float, generator: torch.Generator | None
+) -> torch.Tensor:
+    """Steps 2 and 3 of generate_rows: draw a base from (B, C) hidden states, then its modifiers. (B, 1 + G)."""
+    base = draw(model.backbone.unembedding(hidden), temperature, generator)  # (B,)
+    values = [draw(scores, temperature, generator) for scores in model.modifier_logits(hidden, base)]
+    return torch.stack([base, *values], dim=-1)
 
 
 def draw(logits: torch.Tensor, temperature: float, generator: torch.Generator | None) -> torch.Tensor:
