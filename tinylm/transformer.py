@@ -94,6 +94,8 @@ class TransformerLanguageModel(nn.Module):
         self.final_norm = LayerNorm(embedding_dim) if norm == "pre" else None
         self.unembedding = nn.Linear(embedding_dim, vocab_size, bias=False)
         self.tie_embeddings = tie_embeddings
+        # See _init_weights.
+        self.embedding_init_std = OUTPUT_INIT_STD if tie_embeddings else 1.0
         if tie_embeddings:
             # Both are (V, C) matrices. After this they are the same tensor,
             # so a gradient from either use updates the one shared copy.
@@ -113,7 +115,20 @@ class TransformerLanguageModel(nn.Module):
             logits: (B, T, V) raw scores for the next token.
             loss: the average cross-entropy over all B*T positions, or None.
         """
+        logits = self.unembedding(self.hidden_states(token_ids))  # (B, T, V)
+        if targets is None:
+            return logits, None
+        return logits, next_token_loss(logits, targets)
+
+    def hidden_states(self, token_ids: torch.Tensor, extra_input: torch.Tensor | None = None) -> torch.Tensor:
+        """Everything up to the unembedding: (B, T) ids -> (B, T, C) vectors.
+
+        `extra_input` is an optional (B, T, C) tensor added to the token
+        embeddings. CoBPE uses it for the modifier embeddings.
+        """
         x = self.token_embedding(token_ids)  # (B, T, C)
+        if extra_input is not None:
+            x = x + extra_input
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
             x = x + self.position_encoding(token_ids.shape[1])
@@ -122,10 +137,7 @@ class TransformerLanguageModel(nn.Module):
             x = block(x)  # (B, T, C)
         if self.final_norm is not None:
             x = self.final_norm(x)
-        logits = self.unembedding(x)  # (B, T, V)
-        if targets is None:
-            return logits, None
-        return logits, next_token_loss(logits, targets)
+        return x
 
     def _init_weights(self) -> None:
         """Start the attention head with queries, keys and values of size about 1.
@@ -167,8 +179,7 @@ class TransformerLanguageModel(nn.Module):
         Tying saves another 3.1M that a separate output layer would cost.
         """
         embedding_dim = self.token_embedding.embedding_dim
-        embedding_std = OUTPUT_INIT_STD if self.tie_embeddings else 1.0
-        nn.init.normal_(self.token_embedding.weight, mean=0.0, std=embedding_std)
+        nn.init.normal_(self.token_embedding.weight, mean=0.0, std=self.embedding_init_std)
         for block in self.blocks:
             attention = block.attention
             for projection in (attention.query, attention.key, attention.value, attention.output):

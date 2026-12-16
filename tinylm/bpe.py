@@ -165,7 +165,10 @@ class BPETokenizer:
 
     def save(self, path: str | Path) -> None:
         """Write the merges as JSON. That's all a BPE tokenizer needs to be rebuilt."""
-        Path(path).write_text(json.dumps({"type": "bpe", "merges": self.merges}), encoding="utf-8")
+        Path(path).write_text(json.dumps(self.to_dict()), encoding="utf-8")
+
+    def to_dict(self) -> dict:
+        return {"type": "bpe", "merges": self.merges}
 
     def _encode_chunk(self, chunk: str) -> list[int]:
         """Apply the merges in the order they were learned, the same way training built them.

@@ -5,6 +5,8 @@ from __future__ import annotations
 import torch
 from torch import nn
 
+from tinylm.cobpe_model import CoBPELanguageModel, generate_rows
+
 
 @torch.no_grad()
 def generate(
@@ -57,3 +59,25 @@ def generate(
         next_id = torch.multinomial(probs, num_samples=1, generator=generator)  # (B, 1)
         ids = torch.cat([ids, next_id], dim=1)
     return ids
+
+
+def write_text(
+    model: nn.Module,
+    tokenizer,
+    prompt: str,
+    max_new_tokens: int,
+    device: torch.device,
+    temperature: float = 1.0,
+    context_length: int | None = None,
+) -> str:
+    """Encode the prompt, sample `max_new_tokens` more positions, and decode everything.
+
+    A CoBPE model picks a base and its modifiers at each position, so it has
+    its own loop, generate_rows. Every other model uses generate.
+    """
+    prompt_ids = torch.tensor([tokenizer.encode(prompt)], dtype=torch.long, device=device)
+    if isinstance(model, CoBPELanguageModel):
+        out = generate_rows(model, prompt_ids, max_new_tokens, temperature=temperature)
+    else:
+        out = generate(model, prompt_ids, max_new_tokens, temperature=temperature, context_length=context_length)
+    return tokenizer.decode(out[0].tolist())

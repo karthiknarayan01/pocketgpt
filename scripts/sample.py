@@ -16,9 +16,8 @@ from torch import nn
 
 from scripts.train import build_model, pick_device
 from tinylm.checkpoint import load_checkpoint
-from tinylm.generate import generate
-from tinylm.bpe import BPETokenizer
-from tinylm.tokenizer import ByteTokenizer
+from tinylm.generate import write_text
+from tinylm.tokenizer import tokenizer_from_dict
 
 
 def main() -> None:
@@ -28,24 +27,22 @@ def main() -> None:
     model, context_length, tokenizer = load_model(args.checkpoint, device)
     print(f"loaded {args.checkpoint}: {sum(p.numel() for p in model.parameters()):,} parameters on {device}")
 
-    prompt = torch.tensor([tokenizer.encode(args.prompt)], dtype=torch.long, device=device)
     for i in range(args.samples):
-        out = generate(model, prompt, args.tokens, temperature=args.temperature, context_length=context_length)
         print(f"--- sample {i + 1} ---")
-        print(tokenizer.decode(out[0].tolist()))
+        print(write_text(model, tokenizer, args.prompt, args.tokens, device, args.temperature, context_length))
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--checkpoint", required=True, help="a .pt file saved by scripts/train.py")
     parser.add_argument("--prompt", default="\n", help="text to start from")
-    parser.add_argument("--tokens", type=int, default=300, help="how many bytes to write")
+    parser.add_argument("--tokens", type=int, default=300, help="how many tokens to write")
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--samples", type=int, default=1)
     return parser.parse_args()
 
 
-def load_model(path: str, device: torch.device) -> tuple[nn.Module, int, ByteTokenizer | BPETokenizer]:
+def load_model(path: str, device: torch.device) -> tuple[nn.Module, int, object]:
     """Rebuild the model and its tokenizer from a checkpoint, fill in the weights, and switch to eval mode.
 
     A state_dict is only a table of named tensors. It doesn't say what kind
@@ -53,24 +50,33 @@ def load_model(path: str, device: torch.device) -> tuple[nn.Module, int, ByteTok
     settings the training run used, then copy the saved tensors into it by
     name. eval() turns off dropout.
 
-    The tokenizer comes from the merges saved in the checkpoint, so the
+    The tokenizer is rebuilt from what the checkpoint saved, so the
     original tokenizer file isn't needed. Checkpoints saved before the
     tokenizer and tied-embedding options existed have neither setting, so
     they fall back to bytes and separate embeddings, which is what they
-    were trained with.
+    were trained with. Checkpoints from the first BPE version saved only
+    the merges.
 
     Returns the model, its context length (generation needs it) and the
     tokenizer.
     """
     checkpoint = load_checkpoint(path, device)
-    config = {"tie_embeddings": False, "tokenizer_merges": None, **checkpoint["config"]}
+    config = {"tie_embeddings": False, **checkpoint["config"]}
     settings = argparse.Namespace(**config)
-    merges = settings.tokenizer_merges
-    tokenizer = ByteTokenizer() if merges is None else BPETokenizer(merges)
-    model = build_model(settings, tokenizer.vocab_size).to(device)
+    tokenizer = tokenizer_from_dict(saved_tokenizer(config))
+    model = build_model(settings, tokenizer.vocab_size, getattr(tokenizer, "group_sizes", None)).to(device)
     model.load_state_dict(checkpoint["model"])
     model.eval()
     return model, settings.context_length, tokenizer
+
+
+def saved_tokenizer(config: dict) -> dict:
+    """The tokenizer's to_dict() from a checkpoint's settings, for every kind of checkpoint saved so far."""
+    if "tokenizer_state" in config:
+        return config["tokenizer_state"]
+    if config.get("tokenizer_merges") is not None:
+        return {"type": "bpe", "merges": config["tokenizer_merges"]}
+    return {"type": "byte"}
 
 
 if __name__ == "__main__":
