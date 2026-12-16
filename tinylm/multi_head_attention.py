@@ -31,6 +31,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
+from tinylm.kv_cache import LayerCache
+
 
 class MultiHeadCausalSelfAttention(nn.Module):
     """N causal self-attention heads computed together, then mixed by an output projection.
@@ -74,18 +76,26 @@ class MultiHeadCausalSelfAttention(nn.Module):
         mask = torch.tril(torch.ones(context_length, context_length, dtype=torch.bool))
         self.register_buffer("causal_mask", mask, persistent=False)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
+    def forward(self, x: torch.Tensor, cache: LayerCache | None = None) -> torch.Tensor:
         """Run all heads and mix their outputs.
 
         Args:
             x: (B, T, C) input vectors, with T <= context_length.
+            cache: optional keys and values of earlier positions. With it, x
+                holds only the new positions. Their keys and values are
+                added to the cache, and their queries look at everything in
+                it. See tinylm/kv_cache.py.
 
         Returns:
-            (B, T, C) one output vector per position.
+            (B, T, C) one output vector per position of x.
         """
         batch, time, channels = x.shape
-        weights = self.weight_dropout(self.attention_weights(x))  # (B, N, T, T)
+        q = self._split_heads(self.query(x))  # (B, N, T, H)
+        k = self._split_heads(self.key(x))  # (B, N, T, H)
         v = self._split_heads(self.value(x))  # (B, N, T, H)
+        if cache is not None:
+            k, v = cache.append(k, v)  # (B, N, S, H), with S = earlier positions + T
+        weights = self.weight_dropout(self._weights(q, k))  # (B, N, T, S)
         per_head = weights @ v  # (B, N, T, H)
         # Put the heads back side by side: (B, N, T, H) -> (B, T, N, H) -> (B, T, C).
         # transpose only changes how the numbers are read, not where they sit
@@ -102,13 +112,21 @@ class MultiHeadCausalSelfAttention(nn.Module):
         as an extra batch axis, so every head gets its own grid from the same
         matrix multiplication.
         """
-        _, time, _ = x.shape
-        if time > self.context_length:
-            raise ValueError(f"got {time} positions, but this layer was built for at most {self.context_length}")
-        q = self._split_heads(self.query(x))  # (B, N, T, H)
-        k = self._split_heads(self.key(x))  # (B, N, T, H)
-        scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_size)  # (B, N, T, T)
-        allowed = self.causal_mask[:time, :time]
+        return self._weights(self._split_heads(self.query(x)), self._split_heads(self.key(x)))
+
+    def _weights(self, q: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
+        """Attention weights for T queries over S keys. (B, N, T, H) and (B, N, S, H) -> (B, N, T, S).
+
+        Without a cache, S = T. With one, the T queries are the last T of
+        the S positions. So query i sits at position S - T + i, and it may
+        look at keys 0 to S - T + i. Those are rows S - T to S - 1 of the
+        full causal mask, cut to its first S columns.
+        """
+        time, total = q.shape[2], k.shape[2]
+        if total > self.context_length:
+            raise ValueError(f"got {total} positions, but this layer was built for at most {self.context_length}")
+        scores = q @ k.transpose(-2, -1) / math.sqrt(self.head_size)  # (B, N, T, S)
+        allowed = self.causal_mask[total - time : total, :total]
         scores = scores.masked_fill(~allowed, float("-inf"))
         return F.softmax(scores, dim=-1)
 

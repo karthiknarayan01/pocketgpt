@@ -29,7 +29,11 @@ def main() -> None:
 
     for i in range(args.samples):
         print(f"--- sample {i + 1} ---")
-        print(write_text(model, tokenizer, args.prompt, args.tokens, device, args.temperature, context_length))
+        print(
+            write_text(
+                model, tokenizer, args.prompt, args.tokens, device, args.temperature, context_length, args.kv_cache
+            )
+        )
 
 
 def parse_args() -> argparse.Namespace:
@@ -39,6 +43,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--tokens", type=int, default=300, help="how many tokens to write")
     parser.add_argument("--temperature", type=float, default=1.0)
     parser.add_argument("--samples", type=int, default=1)
+    parser.add_argument(
+        "--kv-cache",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="keep keys and values between steps (--no-kv-cache reruns the whole window every step)",
+    )
     return parser.parse_args()
 
 

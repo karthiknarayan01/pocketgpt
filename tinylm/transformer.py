@@ -30,6 +30,7 @@ import torch
 from torch import nn
 
 from tinylm.block import TransformerBlock
+from tinylm.kv_cache import KVCache, LayerCache
 from tinylm.layer_norm import LayerNorm
 from tinylm.loss import next_token_loss
 from tinylm.positions import make_position_encoding
@@ -103,41 +104,71 @@ class TransformerLanguageModel(nn.Module):
         self._init_weights()
 
     def forward(
-        self, token_ids: torch.Tensor, targets: torch.Tensor | None = None
+        self, token_ids: torch.Tensor, targets: torch.Tensor | None = None, cache: KVCache | None = None
     ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """Compute next-token scores. If targets are given, also compute the average loss.
 
         Args:
             token_ids: (B, T) int64 input ids, with T <= context_length.
             targets: optional (B, T) int64 ids of the real next tokens.
+            cache: optional keys and values of earlier positions, from
+                new_cache. Then token_ids are only the new positions. See
+                tinylm/kv_cache.py.
 
         Returns:
             logits: (B, T, V) raw scores for the next token.
             loss: the average cross-entropy over all B*T positions, or None.
         """
-        logits = self.unembedding(self.hidden_states(token_ids))  # (B, T, V)
+        logits = self.unembedding(self.hidden_states(token_ids, cache=cache))  # (B, T, V)
         if targets is None:
             return logits, None
         return logits, next_token_loss(logits, targets)
 
-    def hidden_states(self, token_ids: torch.Tensor, extra_input: torch.Tensor | None = None) -> torch.Tensor:
+    def hidden_states(
+        self,
+        token_ids: torch.Tensor,
+        extra_input: torch.Tensor | None = None,
+        cache: KVCache | None = None,
+    ) -> torch.Tensor:
         """Everything up to the unembedding: (B, T) ids -> (B, T, C) vectors.
 
         `extra_input` is an optional (B, T, C) tensor added to the token
         embeddings. CoBPE uses it for the modifier embeddings.
+
+        With a cache, the T tokens come right after the cache.length
+        positions it already holds. So they get position vectors from
+        cache.length onwards, and every block adds their keys and values
+        to its part of the cache.
         """
+        start = 0 if cache is None else cache.length
         x = self.token_embedding(token_ids)  # (B, T, C)
         if extra_input is not None:
             x = x + extra_input
         if self.position_encoding is not None:
             # (T, C) is added to every sequence in the batch.
-            x = x + self.position_encoding(token_ids.shape[1])
+            x = x + self.position_encoding(token_ids.shape[1], start)
         x = self.embedding_dropout(x)
-        for block in self.blocks:
-            x = block(x)  # (B, T, C)
+        for i, block in enumerate(self.blocks):
+            x = block(x, None if cache is None else cache.layers[i])  # (B, T, C)
         if self.final_norm is not None:
             x = self.final_norm(x)
         return x
+
+    def new_cache(self, batch_size: int) -> KVCache:
+        """An empty KV cache for `batch_size` sequences, with room for context_length positions."""
+        weight = self.token_embedding.weight
+        layers = [
+            LayerCache(
+                batch_size,
+                block.attention.num_heads,
+                self.context_length,
+                block.attention.head_size,
+                weight.device,
+                weight.dtype,
+            )
+            for block in self.blocks
+        ]
+        return KVCache(layers)
 
     def _init_weights(self) -> None:
         """Start the attention head with queries, keys and values of size about 1.

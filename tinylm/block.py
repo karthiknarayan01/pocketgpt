@@ -16,10 +16,13 @@ what lets blocks be stacked: the output of one is a valid input for the next.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import torch
 from torch import nn
 
 from tinylm.feed_forward import FeedForward
+from tinylm.kv_cache import LayerCache
 from tinylm.layer_norm import NORM_PLACEMENTS, LayerNorm
 from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
 
@@ -63,14 +66,21 @@ class TransformerBlock(nn.Module):
         )
         self.feed_forward_norm = LayerNorm(embedding_dim) if use_norm and feed_forward is not None else None
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Run attention, then the feed-forward layer. (B, T, C) in, (B, T, C) out."""
-        x = self._run_layer(self.attention, self.attention_norm, x)
+    def forward(self, x: torch.Tensor, cache: LayerCache | None = None) -> torch.Tensor:
+        """Run attention, then the feed-forward layer. (B, T, C) in, (B, T, C) out.
+
+        `cache` holds this block's keys and values of earlier positions.
+        Only attention uses it. Everything else in the block works on one
+        position at a time, so it never needs to see earlier positions.
+        """
+        x = self._run_layer(lambda h: self.attention(h, cache), self.attention_norm, x)
         if self.feed_forward is not None:
             x = self._run_layer(self.feed_forward, self.feed_forward_norm, x)
         return x
 
-    def _run_layer(self, layer: nn.Module, norm: LayerNorm | None, x: torch.Tensor) -> torch.Tensor:
+    def _run_layer(
+        self, layer: Callable[[torch.Tensor], torch.Tensor], norm: LayerNorm | None, x: torch.Tensor
+    ) -> torch.Tensor:
         """Run one layer with its residual connection and layer norm.
 
         With the residual, x keeps everything it had and the layer only has
