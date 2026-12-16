@@ -85,3 +85,12 @@ def test_loading_a_file_that_is_not_bpe_is_an_error(tmp_path):
     (tmp_path / "other.json").write_text('{"type": "something else"}')
     with pytest.raises(ValueError):
         load_bpe(tmp_path / "other.json")
+
+
+def test_training_on_counted_chunks_matches_training_on_the_text():
+    from collections import Counter
+
+    from tinylm.bpe import train_bpe_on_chunks
+
+    text = "the cat sat on the mat. the cat sat on the hat.\n" * 20
+    assert train_bpe_on_chunks(Counter(split_into_chunks(text)), 300) == train_bpe(text, 300)
