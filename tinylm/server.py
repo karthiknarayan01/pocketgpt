@@ -1,6 +1,7 @@
 """An HTTP server that streams text back as it's written, and batches requests that arrive together.
 
     POST /generate   {"prompt": "*MOT:\\t", "max_tokens": 200, "temperature": 0.8, "stream": true}
+    GET  /           a web page to try the model in a browser (tinylm/demo.html)
     GET  /health     {"ok": true}
     GET  /stats      how many requests and batches so far, and the batch sizes
 
@@ -41,6 +42,7 @@ import time
 from collections import Counter
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import torch
 from torch import nn
@@ -48,6 +50,7 @@ from torch import nn
 from tinylm.batched_generate import Request, generate_batch
 
 DONE = object()  # put on a request's queue after its last piece of text
+DEMO_PAGE = Path(__file__).with_name("demo.html")
 
 
 @dataclass
@@ -162,7 +165,14 @@ def make_handler(engine: BatchingEngine, max_tokens_limit: int):
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self) -> None:
-            if self.path == "/health":
+            if self.path == "/":
+                body = DEMO_PAGE.read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+            elif self.path == "/health":
                 self._send_json(200, {"ok": True})
             elif self.path == "/stats":
                 sizes = engine.batch_sizes()
@@ -202,12 +212,17 @@ def make_handler(engine: BatchingEngine, max_tokens_limit: int):
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
-            for piece in iterate(pending):
-                if isinstance(piece, dict):
-                    self._event("error", piece)
-                    return
-                self._event("message", {"text": piece})
-            self._event("done", {"tokens": pending.tokens})
+            try:
+                for piece in iterate(pending):
+                    if isinstance(piece, dict):
+                        self._event("error", piece)
+                        return
+                    self._event("message", {"text": piece})
+                self._event("done", {"tokens": pending.tokens})
+            except (BrokenPipeError, ConnectionResetError):
+                # The client went away, for example the demo's Stop button.
+                # The engine still finishes this request with its batch.
+                return
 
         def _send_whole(self, pending: PendingRequest) -> None:
             pieces = list(iterate(pending))

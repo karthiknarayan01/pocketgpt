@@ -173,6 +173,13 @@ def test_the_server_refuses_bad_requests(server):
         assert error.value.code == 400
 
 
+def test_the_demo_page_is_served_at_the_root(server):
+    url, _ = server
+    with urllib.request.urlopen(url + "/") as response:
+        assert response.headers.get("Content-Type").startswith("text/html")
+        assert b"/generate" in response.read()
+
+
 def test_health_and_stats(server):
     url, _ = server
     with urllib.request.urlopen(f"{url}/health") as response:

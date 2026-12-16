@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tinylm demo</title>
+<style>
+  :root {
+    --bg: #f7f5f0; --panel: #ffffff; --ink: #1d1d1b; --muted: #6b6a65;
+    --line: #dedbd2; --accent: #2f5d50; --accent-ink: #ffffff; --out: #fbfaf6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161614; --panel: #1f1f1c; --ink: #ecebe6; --muted: #9c9a93;
+      --line: #34332f; --accent: #7fb8a4; --accent-ink: #10201b; --out: #1a1a18;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 40px 20px 60px; }
+  h1 { font-size: 22px; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 28px; font-size: 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 18px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  textarea {
+    width: 100%; min-height: 84px; resize: vertical; padding: 10px 12px;
+    border: 1px solid var(--line); border-radius: 8px; background: var(--out); color: var(--ink);
+    font: 14px/1.5 ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .row { display: flex; gap: 20px; align-items: end; flex-wrap: wrap; margin-top: 14px; }
+  .field { flex: 1; min-width: 150px; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  .value { font-variant-numeric: tabular-nums; color: var(--ink); }
+  button {
+    background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px;
+    padding: 10px 18px; font: 600 14px system-ui, sans-serif; cursor: pointer;
+  }
+  button:disabled { opacity: 0.5; cursor: default; }
+  button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); }
+  pre {
+    margin: 18px 0 0; min-height: 160px; white-space: pre-wrap; word-wrap: break-word;
+    padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--out);
+    font: 14px/1.6 ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .prompt-echo { color: var(--muted); }
+  .status { margin-top: 10px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+</style>
+</head>
+<body>
+<main>
+  <h1>tinylm</h1>
+  <p class="sub">A decoder-only transformer built from scratch and trained on BabyLM Strict-Small, about 10M words of child-directed speech, conversation and children's stories. Text streams in as the model writes it.</p>
+
+  <div class="panel">
+    <label for="prompt">Prompt</label>
+    <textarea id="prompt">*MOT:	</textarea>
+    <div class="row">
+      <div class="field">
+        <label for="tokens">Tokens <span class="value" id="tokens-value">200</span></label>
+        <input id="tokens" type="range" min="10" max="1000" step="10" value="200">
+      </div>
+      <div class="field">
+        <label for="temperature">Temperature <span class="value" id="temperature-value">0.8</span></label>
+        <input id="temperature" type="range" min="0.1" max="2" step="0.1" value="0.8">
+      </div>
+      <button id="write">Write</button>
+      <button id="stop" class="secondary" disabled>Stop</button>
+    </div>
+    <pre id="out"></pre>
+    <div class="status" id="status"></div>
+  </div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const out = $("out"), status = $("status");
+let controller = null;
+
+for (const id of ["tokens", "temperature"]) {
+  $(id).addEventListener("input", () => { $(id + "-value").textContent = $(id).value; });
+}
+
+$("write").addEventListener("click", write);
+$("stop").addEventListener("click", () => controller && controller.abort());
+
+async function write() {
+  const prompt = $("prompt").value;
+  out.innerHTML = "";
+  const echo = document.createElement("span");
+  echo.className = "prompt-echo";
+  echo.textContent = prompt;
+  out.appendChild(echo);
+  const text = document.createTextNode("");
+  out.appendChild(text);
+
+  controller = new AbortController();
+  $("write").disabled = true;
+  $("stop").disabled = false;
+  status.textContent = "waiting for the model...";
+  const started = performance.now();
+  let firstAt = null;
+
+  try {
+    const response = await fetch("/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt, max_tokens: Number($("tokens").value), temperature: Number($("temperature").value) }),
+      signal: controller.signal,
+    });
+    if (!response.ok) throw new Error((await response.json()).error);
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let end;
+      while ((end = buffer.indexOf("\n\n")) >= 0) {
+        const event = parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 2);
+        if (event.name === "message") {
+          if (firstAt === null) firstAt = performance.now();
+          text.textContent += event.data.text;
+        } else if (event.name === "done") {
+          const seconds = (performance.now() - started) / 1000;
+          status.textContent = `${event.data.tokens} tokens in ${seconds.toFixed(2)} s, first text after ${((firstAt - started) / 1000).toFixed(2)} s`;
+        } else if (event.name === "error") {
+          throw new Error(event.data.error);
+        }
+      }
+    }
+  } catch (error) {
+    status.textContent = error.name === "AbortError" ? "stopped" : `error: ${error.message}`;
+  } finally {
+    $("write").disabled = false;
+    $("stop").disabled = true;
+    controller = null;
+  }
+}
+
+function parse(block) {
+  let name = "message", data = "";
+  for (const line of block.split("\n")) {
+    if (line.startsWith("event: ")) name = line.slice(7);
+    else if (line.startsWith("data: ")) data += line.slice(6);
+  }
+  return { name, data: JSON.parse(data) };
+}
+</script>
+</body>
+</html>
