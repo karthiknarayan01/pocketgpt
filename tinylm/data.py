@@ -21,17 +21,41 @@ from pathlib import Path
 
 import torch
 
-from tinylm.tokenizer import ByteTokenizer
 
 
-def load_token_ids(path: str | Path, tokenizer: ByteTokenizer) -> torch.Tensor:
-    """Read a UTF-8 text file and return its token ids as a 1-D int64 tensor.
+def load_token_ids(path: str | Path, tokenizer) -> torch.Tensor:
+    """Read a UTF-8 text file and return its tokens as a tensor.
 
-    `nn.Embedding` and `F.cross_entropy` both want their indices as int64
-    (also called "long"). So we convert once here and never again.
+    For bytes and BPE that's one id per position, a (N,) int64 tensor.
+    `nn.Embedding` and `F.cross_entropy` both want int64 (also called
+    "long"), so we convert once here.
+
+    For CoBPE it's one row of 1 + G numbers per position, a (N, 1 + G)
+    tensor. That's 9 numbers a position instead of 1, so it's kept as int32
+    to halve the memory. The batches are turned into int64 when they're cut
+    out, which costs almost nothing.
     """
     text = Path(path).read_text(encoding="utf-8")
+    if hasattr(tokenizer, "encode_flat"):
+        flat = tokenizer.encode_flat(text)
+        columns = 1 + len(tokenizer.group_sizes)
+        return torch.tensor(flat, dtype=torch.int32).view(-1, columns)
     return torch.tensor(tokenizer.encode(text), dtype=torch.long)
+
+
+def position_byte_lengths(tokenizer, token_ids: torch.Tensor) -> torch.Tensor:
+    """How many bytes of text each position of `token_ids` stands for. (N,) int64.
+
+    Used to report loss per byte. For bytes and BPE it only depends on the
+    token. For CoBPE it also depends on the modifiers.
+    """
+    if hasattr(tokenizer, "byte_length_tables"):
+        base_lengths, group_lengths = tokenizer.byte_length_tables()
+        total = torch.tensor(base_lengths)[token_ids[:, 0].long()]
+        for group, lengths in enumerate(group_lengths):
+            total += torch.tensor(lengths)[token_ids[:, 1 + group].long()]
+        return total
+    return torch.tensor(tokenizer.token_byte_lengths())[token_ids]
 
 
 def split_train_val(token_ids: torch.Tensor, val_fraction: float) -> tuple[torch.Tensor, torch.Tensor]:
@@ -55,7 +79,7 @@ def sample_batch(
     context_length: int,
     generator: torch.Generator | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    """Pick `batch_size` random windows and return (x, y). Both are (B, T).
+    """Pick `batch_size` random windows and return (x, y). Both are (B, T), or (B, T, 1 + G) for CoBPE.
 
     For a window that starts at position s:
         x = token_ids[s     : s + T]
@@ -77,6 +101,6 @@ def sample_batch(
     # so we don't need a Python loop over the windows.
     offsets = torch.arange(context_length)
     positions = starts[:, None] + offsets[None, :]
-    x = token_ids[positions]
-    y = token_ids[positions + 1]
+    x = token_ids[positions].long()
+    y = token_ids[positions + 1].long()
     return x, y

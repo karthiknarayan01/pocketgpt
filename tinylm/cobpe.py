@@ -266,6 +266,26 @@ class CoBPETokenizer:
         """How many bytes of text each position stands for. Used to report loss per byte."""
         return [len(self.render(row)) for row in rows]
 
+    def byte_length_tables(self) -> tuple[list[int], list[list[int]]]:
+        """How many bytes each base token adds, and how many bytes each group value adds.
+
+        A position's length in bytes is its base's number plus one number
+        per group. A preposition or determiner also brings the space after
+        it. A capital flag adds nothing, since encode only sets it when the
+        capital letter takes the same number of bytes. With these tables a
+        whole tensor of rows can be measured at once, without rendering
+        every position.
+        """
+        base_lengths = [len(token) for token in self.base.token_bytes]
+        group_lengths = []
+        for group, values in enumerate(self._value_bytes):
+            if group in (PREP_CAP, DET_CAP, BASE_CAP):
+                group_lengths.append([0] * len(values))  # a flag, not text
+            else:
+                trailing_space = 1 if group in (PREP, DET) else 0
+                group_lengths.append([len(v) + (trailing_space if v else 0) for v in values])
+        return base_lengths, group_lengths
+
     def pieces(self, text: str) -> Iterator[Piece]:
         """Cut text into bases and the modifiers around them, before any BPE.
 
