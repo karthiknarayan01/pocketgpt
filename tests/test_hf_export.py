@@ -72,12 +72,34 @@ def test_offsets_point_at_the_characters_each_token_covers():
     assert offsets[-1][1] == len("the cats")
 
 
+def test_inputs_that_fit_the_window_score_as_plain_gpt2():
+    model = make_model()
+    gpt2 = to_gpt2(model)
+    ids = torch.randint(0, 256, (2, 64))
+    assert torch.allclose(gpt2(ids, attention_mask=torch.ones_like(ids)).logits, model(ids)[0], atol=1e-5)
+
+
+def test_a_row_longer_than_the_window_is_scored_on_its_last_window():
+    model = make_model()  # window 64
+    gpt2 = to_gpt2(model)
+    ids = torch.randint(0, 256, (2, 100))
+    mask = torch.ones_like(ids)
+    mask[1, 70:] = 0  # row 1 has 70 real tokens, then right padding
+    logits = gpt2(ids, attention_mask=mask).logits
+    assert logits.shape == (2, 100, 256)
+    assert torch.allclose(logits[0, 36:], model(ids[:1, 36:])[0][0], atol=1e-5)
+    assert torch.allclose(logits[1, 6:70], model(ids[1:, 6:70])[0][0], atol=1e-5)
+    assert (logits[0, :36] == 0).all() and (logits[1, 70:] == 0).all()
+
+
 def test_a_saved_folder_loads_with_the_auto_classes(tmp_path):
     model = make_model(300, tie_embeddings=True)
     tokenizer = BPETokenizer(train_bpe("the cat sat on the mat\n" * 50, vocab_size=300))
     to_gpt2(model).save_pretrained(tmp_path)
     to_hf_tokenizer(tokenizer).save_pretrained(tmp_path)
-    loaded = AutoModelForCausalLM.from_pretrained(tmp_path).eval()
+    assert (tmp_path / "hf_window_model.py").exists()
+    loaded = AutoModelForCausalLM.from_pretrained(tmp_path, trust_remote_code=True).eval()
+    assert type(loaded).__name__ == "WindowedGPT2LMHeadModel"
     ids = AutoTokenizer.from_pretrained(tmp_path)("the cat sat", return_tensors="pt")["input_ids"]
     assert ids[0].tolist() == [10] + tokenizer.encode("the cat sat")
     with torch.no_grad():

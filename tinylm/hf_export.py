@@ -2,8 +2,7 @@
 
 BabyLM's evaluation pipeline, and its leaderboard, load models with
 transformers' AutoModelForCausalLM and AutoTokenizer. Our model is built
-from the same parts as GPT-2, so it can be written out as a GPT2LMHeadModel
-with no custom code:
+from the same parts as GPT-2, so it can be written out as a GPT2LMHeadModel:
 
     ours                                   GPT-2
     token_embedding (V, C)                 transformer.wte
@@ -25,6 +24,11 @@ Three differences to deal with:
    give the same result.
 3. GPT-2 puts q, k and v in one (C, 3C) matrix. Ours are three (C, C)
    matrices, so they're stacked side by side.
+
+The exported class is WindowedGPT2LMHeadModel, a GPT2LMHeadModel that can
+also score inputs longer than its window. See tinylm/hf_window_model.py.
+Its file goes into the folder, so loading needs trust_remote_code=True.
+BabyLM's pipeline always passes that.
 
 This only works for the GPT-2 shape: learned positions, pre-norm,
 residuals, and a GELU feed-forward layer. That's what every real training
@@ -49,9 +53,10 @@ import json
 
 import torch
 from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, processors
-from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+from transformers import GPT2Config, PreTrainedTokenizerFast
 
 from tinylm.bpe import BYTE_TOKENS, CHUNK_PATTERN, BPETokenizer
+from tinylm.hf_window_model import WindowedGPT2LMHeadModel
 from tinylm.positions import LearnedPositionEmbedding
 from tinylm.tokenizer import ByteTokenizer
 from tinylm.transformer import TransformerLanguageModel
@@ -59,8 +64,13 @@ from tinylm.transformer import TransformerLanguageModel
 BOS_TEXT = "\n"
 
 
-def to_gpt2(model: TransformerLanguageModel) -> GPT2LMHeadModel:
-    """A GPT2LMHeadModel that computes exactly what `model` does."""
+# save_pretrained copies tinylm/hf_window_model.py into the folder, and
+# config.json points AutoModelForCausalLM at the class in it.
+WindowedGPT2LMHeadModel.register_for_auto_class("AutoModelForCausalLM")
+
+
+def to_gpt2(model: TransformerLanguageModel) -> WindowedGPT2LMHeadModel:
+    """A GPT-2 that computes exactly what `model` does."""
     check_gpt2_shape(model)
     blocks = model.blocks
     attention = blocks[0].attention
@@ -81,7 +91,7 @@ def to_gpt2(model: TransformerLanguageModel) -> GPT2LMHeadModel:
         bos_token_id=byte_token_id(BOS_TEXT),
         eos_token_id=byte_token_id(BOS_TEXT),
     )
-    gpt2 = GPT2LMHeadModel(config)
+    gpt2 = WindowedGPT2LMHeadModel(config)
     state = {
         "transformer.wte.weight": model.token_embedding.weight,
         "transformer.wpe.weight": model.position_encoding.table.weight,
@@ -197,7 +207,7 @@ def byte_token_id(text: str) -> int:
     return encoded[0]
 
 
-def describe(gpt2: GPT2LMHeadModel) -> str:
+def describe(gpt2: WindowedGPT2LMHeadModel) -> str:
     """One line about the exported model, for printing."""
     config = gpt2.config
     return json.dumps(

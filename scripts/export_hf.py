@@ -2,10 +2,11 @@
 
     python scripts/export_hf.py --checkpoint runs/12m/best.pt --out hf/tinylm-12m
 
-The folder loads with plain transformers, no custom code:
+The folder loads with transformers. It carries one small file of model
+code, so that long inputs can be scored (see tinylm/hf_window_model.py):
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    model = AutoModelForCausalLM.from_pretrained("hf/tinylm-12m")
+    model = AutoModelForCausalLM.from_pretrained("hf/tinylm-12m", trust_remote_code=True)
     tokenizer = AutoTokenizer.from_pretrained("hf/tinylm-12m")
 
 That's what BabyLM's evaluation pipeline and leaderboard expect. See
@@ -44,7 +45,7 @@ def main() -> None:
     hf_tokenizer.save_pretrained(args.out)
     print(f"saved to {args.out}: {describe(gpt2)}")
 
-    loaded = AutoModelForCausalLM.from_pretrained(args.out).eval()
+    loaded = AutoModelForCausalLM.from_pretrained(args.out, trust_remote_code=True).eval()
     loaded_tokenizer = AutoTokenizer.from_pretrained(args.out)
     worst = 0.0
     for sentence in CHECK_SENTENCES:
