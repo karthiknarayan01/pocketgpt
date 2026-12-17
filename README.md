@@ -2,7 +2,7 @@
 
 A decoder-only language model built up one piece at a time in PyTorch, trained on a laptop, and taken all the way to serving. Every piece came in its own PR, with a write-up of why it's there and what it changed.
 
-It's trained on [BabyLM](https://babylm.github.io/) Strict-Small: about 10M words of child-directed speech, conversation, children's stories and simple Wikipedia, roughly the amount of language a child hears in its first years. The 12.7M-parameter byte-level model matches the official GPT-2 baseline on BLiMP and EWoK with an eighth of its parameters, and beats it on the BLiMP supplement. It trained for 10 hours on an M1 Pro, at no cost.
+It's trained on [BabyLM](https://babylm.github.io/) Strict-Small: about 10M words of child-directed speech, conversation, children's stories and simple Wikipedia, roughly the amount of language a child hears in its first years. The 12.7M-parameter byte-level model matches the official GPT-2 baseline on BLiMP and EWoK with an eighth of its parameters, and beats it on the BLiMP supplement and entity tracking. It trained for 10 hours on an M1 Pro, at no cost.
 
 ## Results
 
@@ -11,17 +11,19 @@ Strict-Small track, full test sets, scored by BabyLM's own [evaluation pipeline]
 | model | parameters | bits per byte (dev) | BLiMP | supplement | EWoK | entity tracking | COMPS |
 |---|---|---|---|---|---|---|---|
 | GPT-2 baseline | 98M | | 65.23 | 57.25 | 50.63 | 19.10 | 51.81 |
-| bytes | 12.7M | 1.650 | **65.32** | **59.78** | 50.64 | pending | pending |
-| BPE, 8k | 12.1M | **1.549** | 65.21 | 55.71 | **53.03** | pending | pending |
-| CoBPE, 8k | 12.2M | 1.594 | pending | pending | | | |
+| bytes | 12.7M | 1.650 | **65.32** | **59.78** | 50.64 | **26.79** | 50.38 |
+| BPE, 8k | 12.1M | **1.549** | 65.21 | 55.71 | **53.03** | 17.64 | **51.82** |
+| CoBPE, 8k | 12.2M | 1.594 | 63.43 | 57.86 | | | |
+
+EWoK, entity tracking and COMPS need the Hugging Face export, so CoBPE has no score for them. Entity tracking passages are often longer than the 256-token window. The models only see each passage's last 256 tokens (#21), while the baseline's window is 512.
 
 Bits per byte is the loss on the whole dev set, in bits, divided by its bytes, so it compares any tokenizer fairly (#12). Lower is better. All three models saw the same 540M bytes of text in training.
 
 ### Which tokenizer
 
 - **BPE predicts the text best.** At 1.549 bits per byte, it's 6% below bytes. Each of its tokens covers about 3 bytes, so a 256-token window holds about 800 bytes of text instead of 256.
-- **Bytes do best on the supplement**, by 4 points. BPE does best on EWoK, by 2.4 points. BLiMP is a tie: 65.32 against 65.21 is within noise.
-- **CoBPE uses 30% fewer positions than BPE but doesn't beat it here.** At 1.594 bits per byte, it lands between BPE and bytes.
+- **The two split the downstream tasks.** Bytes do best on the supplement (4 points ahead of BPE) and entity tracking (9 points ahead, and 7.7 ahead of the baseline). BPE does best on EWoK (2.4 points ahead) and COMPS (1.4 points ahead, level with the baseline). BLiMP is a tie: 65.32 against 65.21 is within noise.
+- **CoBPE uses 30% fewer positions than BPE but doesn't beat it here.** It lands between BPE and bytes on bits per byte (1.594), and about 2 points below both on BLiMP (63.43). On the supplement it's between them (57.86).
 
 Each model was trained once, with one seed. So differences under about half a point on BLiMP shouldn't be read as real.
 
