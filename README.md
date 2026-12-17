@@ -2,31 +2,50 @@
 
 A decoder-only language model built up one piece at a time in PyTorch, trained on a laptop, and taken all the way to serving. Every piece came in its own PR, with a write-up of why it's there and what it changed.
 
-It's trained on [BabyLM](https://babylm.github.io/) Strict-Small: about 10M words of child-directed speech, conversation, children's stories and simple Wikipedia, roughly the amount of language a child hears in its first years. The 12.7M-parameter model matches the official GPT-2 baseline on BLiMP with an eighth of its parameters, and beats it on the BLiMP supplement. It trained for 10 hours on an M1 Pro, at no cost.
+It's trained on [BabyLM](https://babylm.github.io/) Strict-Small: about 10M words of child-directed speech, conversation, children's stories and simple Wikipedia, roughly the amount of language a child hears in its first years. The 12.7M-parameter byte-level model matches the official GPT-2 baseline on BLiMP and EWoK with an eighth of its parameters, and beats it on the BLiMP supplement. It trained for 10 hours on an M1 Pro, at no cost.
 
 ## Results
 
-Strict-Small track. The baseline's numbers are from [babylm-eval](https://github.com/babylm-org/babylm-eval), and its size is the one on its [Hugging Face page](https://huggingface.co/BabyLM-community/BabyLM-2026-Baseline-GPT2-Strict). BLiMP and the supplement are the average accuracy over paradigms. A pair counts as right when the grammatical sentence gets the higher total log-probability. The scorer here gives exactly the same numbers as BabyLM's own pipeline (checked in #19).
+Strict-Small track, full test sets, scored by BabyLM's own [evaluation pipeline](https://github.com/babylm-org/babylm-eval) at temperature 1. The baseline's scores are the BabyLM 2026 leaderboard's, as reported in [Looped GPT-BERT](https://arxiv.org/abs/2609.09691), Table 4. Its size is the one on its [Hugging Face page](https://huggingface.co/BabyLM-community/BabyLM-2026-Baseline-GPT2-Strict). CoBPE can't be exported to Hugging Face, so it's scored with `score_blimp.py`, which gives the same numbers as the pipeline (checked in #19).
 
-| model | parameters | tokens | bits per byte (dev) | BLiMP | BLiMP supplement |
-|---|---|---|---|---|---|
-| GPT-2 baseline (BabyLM) | 98M | BPE | | 65.23% | 57.25% |
-| this repo, byte-level | 12.7M | bytes | 1.650 | **65.50%** | **65.60%** |
-| this repo, BPE 8k | 12.1M | BPE | pending | pending | pending |
-| this repo, CoBPE 8k | 12.2M | CoBPE | pending | pending | pending |
+| model | parameters | bits per byte (dev) | BLiMP | supplement | EWoK | entity tracking | COMPS |
+|---|---|---|---|---|---|---|---|
+| GPT-2 baseline | 98M | | 65.23 | 57.25 | 50.63 | 19.10 | 51.81 |
+| bytes | 12.7M | 1.650 | **65.32** | **59.78** | 50.64 | pending | pending |
+| BPE, 8k | 12.1M | **1.549** | 65.21 | 55.71 | **53.03** | pending | pending |
+| CoBPE, 8k | 12.2M | 1.594 | pending | pending | | | |
 
-BLiMP differences under about half a point are within noise. So the fair reading of the byte-level row is that it *matches* the baseline on BLiMP with an eighth of the parameters, and beats it by 8 points on the supplement.
+Bits per byte is the loss on the whole dev set, in bits, divided by its bytes, so it compares any tokenizer fairly (#12). Lower is better. All three models saw the same 540M bytes of text in training.
 
-Inference, on the 12.7M model's shape:
+### Which tokenizer
+
+- **BPE predicts the text best.** At 1.549 bits per byte, it's 6% below bytes. Each of its tokens covers about 3 bytes, so a 256-token window holds about 800 bytes of text instead of 256.
+- **Bytes do best on the supplement**, by 4 points. BPE does best on EWoK, by 2.4 points. BLiMP is a tie: 65.32 against 65.21 is within noise.
+- **CoBPE uses 30% fewer positions than BPE but doesn't beat it here.** At 1.594 bits per byte, it lands between BPE and bytes.
+
+Each model was trained once, with one seed. So differences under about half a point on BLiMP shouldn't be read as real.
+
+### int8
+
+Scored on the first 500,000 dev predictions, so the bits per byte differ a little from the full dev set above.
+
+| model | float32 | int8, one scale per row | bits per byte, float32 -> int8 | BLiMP (fast set), float32 -> int8 |
+|---|---|---|---|---|
+| bytes | 50.8 MB | 12.9 MB | 1.6206 -> 1.6207 | 65.50 -> 65.64 |
+| BPE | 48.4 MB | 12.3 MB | 1.5021 -> 1.5022 | 65.66 -> 65.70 |
+| CoBPE | 48.9 MB | 12.4 MB | 1.5326 -> 1.5327 | 63.75 -> 63.78 |
+
+A quarter of the size for 0.0001 bits per byte. The BLiMP column uses BabyLM's fast set, 13,400 pairs.
+
+### Speed
 
 | | without | with | |
 |---|---|---|---|
-| KV cache, 1,000 tokens | 22 tokens/s | 166 tokens/s | 7.5× faster |
-| KV cache, 8 sequences | 38 tokens/s | 593 tokens/s | 15.7× faster |
-| batched serving, 8 clients | 112 tokens/s | 462 tokens/s | 4.1× the throughput |
-| int8 weights | 50.8 MB | 12.9 MB | 3.95× smaller |
+| KV cache, 8 × 1,000 tokens, M1 Pro GPU | 86 tokens/s | 821 tokens/s | 9.6× faster |
+| KV cache, 1,000 tokens, 2-core CPU | 22 tokens/s | 166 tokens/s | 7.5× faster |
+| batched serving, 8 clients, 2-core CPU | 112 tokens/s | 462 tokens/s | 4.1× the throughput |
 
-The speed numbers are from a 2-core CPU. `scripts/generation_speed.py` and `scripts/load_test.py` measure them on any machine.
+`scripts/generation_speed.py` and `scripts/load_test.py` measure these on any machine.
 
 ## How it was built
 
@@ -42,7 +61,7 @@ The speed numbers are from a 2-core CPU. `scripts/generation_speed.py` and `scri
 | #8 | stacking blocks | 1.630 with 6 blocks |
 | #9 | warm-up, cosine decay, gradient clipping | 1.547 |
 | #10 | dropout, checkpoints, a 12.7M run on a laptop GPU | **1.144** (66.4% next-byte accuracy) in 10.3 hours |
-| #11 | BLiMP scoring, the way BabyLM's pipeline does it | **65.50%** BLiMP, 65.60% supplement |
+| #11 | BLiMP scoring, the way BabyLM's pipeline does it | |
 | #12 | byte-level BPE, tied embeddings, bits per byte | 3.09 bytes per token on dev |
 | #13 | the CoBPE tokenizer ([Reif et al., COLM 2026](https://arxiv.org/abs/2610.05597)) | 29.9% fewer positions than BPE |
 | #14 | the CoBPE model: modifier embeddings in, a gated modifier head out | |
@@ -51,6 +70,7 @@ The speed numbers are from a 2-core CPU. `scripts/generation_speed.py` and `scri
 | #18 | an HTTP server with streaming and batching | 4.1× the throughput with 8 clients |
 | #19 | export to Hugging Face GPT-2, and BabyLM's own pipeline | the same BLiMP numbers as our scorer |
 | #20 | a web demo, and this README | |
+| #21 | scoring inputs longer than the window, for entity tracking and COMPS | |
 
 Losses up to #9 are nats per byte on the full dev set, from short runs on the CPU. Each PR's description goes through the idea step by step.
 
