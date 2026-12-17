@@ -13,6 +13,9 @@ hf = ["transformers>=4.40", "tokenizers>=0.19"]
 [tool.setuptools]
 packages = ["tinylm"]
 
+[tool.setuptools.package-data]
+tinylm = ["demo.html"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
