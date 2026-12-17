@@ -1,7 +1,7 @@
 import torch
 from torch import nn
 
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def make_model(residual):

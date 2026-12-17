@@ -29,11 +29,11 @@ import math
 import torch
 from torch import nn
 
-from tinylm.block import TransformerBlock
-from tinylm.kv_cache import KVCache, LayerCache
-from tinylm.layer_norm import LayerNorm
-from tinylm.loss import next_token_loss
-from tinylm.positions import make_position_encoding
+from pocketgpt.block import TransformerBlock
+from pocketgpt.kv_cache import KVCache, LayerCache
+from pocketgpt.layer_norm import LayerNorm
+from pocketgpt.loss import next_token_loss
+from pocketgpt.positions import make_position_encoding
 
 # Starting spread of the output layer. Small, so the first scores are close
 # to zero, the first guess is uniform, and the loss starts at ln(V).
@@ -113,7 +113,7 @@ class TransformerLanguageModel(nn.Module):
             targets: optional (B, T) int64 ids of the real next tokens.
             cache: optional keys and values of earlier positions, from
                 new_cache. Then token_ids are only the new positions. See
-                tinylm/kv_cache.py.
+                pocketgpt/kv_cache.py.
 
         Returns:
             logits: (B, T, V) raw scores for the next token.
@@ -140,7 +140,7 @@ class TransformerLanguageModel(nn.Module):
         cache.length it already holds, and every block adds their keys and
         values to its part of the cache. `padding` is an optional (B, T)
         mask of padded tokens, for rows padded on the left. Each row's
-        position vectors count only its real tokens. See tinylm/kv_cache.py.
+        position vectors count only its real tokens. See pocketgpt/kv_cache.py.
         """
         x = self.token_embedding(token_ids)  # (B, T, C)
         if extra_input is not None:

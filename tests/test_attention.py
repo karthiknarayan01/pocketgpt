@@ -1,6 +1,6 @@
 import torch
 
-from tinylm.attention import CausalSelfAttentionHead
+from pocketgpt.attention import CausalSelfAttentionHead
 
 
 def make_head(seed=0, embedding_dim=8, head_size=8, context_length=10):

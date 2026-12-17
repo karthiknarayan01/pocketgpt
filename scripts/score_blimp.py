@@ -15,7 +15,7 @@ import json
 
 from scripts.sample import load_model
 from scripts.train import pick_device
-from tinylm.blimp import load_pairs, score_pairs
+from pocketgpt.blimp import load_pairs, score_pairs
 
 
 def main() -> None:

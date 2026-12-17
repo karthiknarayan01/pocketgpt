@@ -1,7 +1,7 @@
 """An HTTP server that streams text back as it's written, and batches requests that arrive together.
 
     POST /generate   {"prompt": "*MOT:\\t", "max_tokens": 200, "temperature": 0.8, "stream": true}
-    GET  /           a web page to try the model in a browser (tinylm/demo.html)
+    GET  /           a web page to try the model in a browser (pocketgpt/demo.html)
     GET  /health     {"ok": true}
     GET  /stats      how many requests and batches so far, and the batch sizes
 
@@ -47,7 +47,7 @@ from pathlib import Path
 import torch
 from torch import nn
 
-from tinylm.batched_generate import Request, generate_batch
+from pocketgpt.batched_generate import Request, generate_batch
 
 DONE = object()  # put on a request's queue after its last piece of text
 DEMO_PAGE = Path(__file__).with_name("demo.html")

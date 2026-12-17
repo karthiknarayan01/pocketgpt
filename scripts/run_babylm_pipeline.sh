@@ -2,9 +2,9 @@
 # Score an exported model with BabyLM's own evaluation pipeline: the
 # zero-shot tasks of the Strict-Small track.
 #
-#   scripts/run_babylm_pipeline.sh hf/tinylm-12m ~/babylm-eval/strict
-#   scripts/run_babylm_pipeline.sh hf/tinylm-12m ~/babylm-eval/strict evaluation_data/fast_eval
-#   scripts/run_babylm_pipeline.sh hf/tinylm-12m ~/babylm-eval/strict evaluation_data/full_eval entity_tracking comps
+#   scripts/run_babylm_pipeline.sh hf/pocketgpt-12m ~/babylm-eval/strict
+#   scripts/run_babylm_pipeline.sh hf/pocketgpt-12m ~/babylm-eval/strict evaluation_data/fast_eval
+#   scripts/run_babylm_pipeline.sh hf/pocketgpt-12m ~/babylm-eval/strict evaluation_data/full_eval entity_tracking comps
 #
 # Arguments:
 #   1. a folder written by scripts/export_hf.py

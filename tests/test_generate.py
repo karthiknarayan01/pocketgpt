@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from tinylm.bigram import BigramLanguageModel
-from tinylm.generate import generate
+from pocketgpt.bigram import BigramLanguageModel
+from pocketgpt.generate import generate
 
 
 def test_appends_the_requested_number_of_tokens():
@@ -37,7 +37,7 @@ def test_rejects_non_positive_temperature():
 
 
 def test_prompt_longer_than_the_context_is_cut_to_the_last_tokens():
-    from tinylm.transformer import TransformerLanguageModel
+    from pocketgpt.transformer import TransformerLanguageModel
 
     model = TransformerLanguageModel(vocab_size=20, embedding_dim=8, num_heads=1, context_length=4)
     prompt = torch.randint(0, 20, (1, 10))

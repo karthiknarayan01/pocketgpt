@@ -2,8 +2,8 @@ import math
 
 import torch
 
-from tinylm.bigram import BigramLanguageModel
-from tinylm.loss import next_token_loss
+from pocketgpt.bigram import BigramLanguageModel
+from pocketgpt.loss import next_token_loss
 
 
 def test_output_shapes():

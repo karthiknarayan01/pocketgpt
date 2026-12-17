@@ -1,6 +1,6 @@
 import pytest
 
-from tinylm.bpe import BPETokenizer, load_bpe, merge_pair, split_into_chunks, train_bpe
+from pocketgpt.bpe import BPETokenizer, load_bpe, merge_pair, split_into_chunks, train_bpe
 
 TRICKY = "Hi, it's 2026!\tsnake_case  x\n\n*MOT:\twhat's that?  Café 漢字 🙂\n"
 
@@ -90,7 +90,7 @@ def test_loading_a_file_that_is_not_bpe_is_an_error(tmp_path):
 def test_training_on_counted_chunks_matches_training_on_the_text():
     from collections import Counter
 
-    from tinylm.bpe import train_bpe_on_chunks
+    from pocketgpt.bpe import train_bpe_on_chunks
 
     text = "the cat sat on the mat. the cat sat on the hat.\n" * 20
     assert train_bpe_on_chunks(Counter(split_into_chunks(text)), 300) == train_bpe(text, 300)

@@ -5,11 +5,11 @@ pytest.importorskip("transformers")
 
 from transformers import AutoModelForCausalLM, AutoTokenizer  # noqa: E402
 
-from tinylm.bpe import BPETokenizer, train_bpe  # noqa: E402
-from tinylm.cobpe_model import CoBPELanguageModel  # noqa: E402
-from tinylm.hf_export import bytes_to_unicode, to_gpt2, to_hf_tokenizer  # noqa: E402
-from tinylm.tokenizer import ByteTokenizer  # noqa: E402
-from tinylm.transformer import TransformerLanguageModel  # noqa: E402
+from pocketgpt.bpe import BPETokenizer, train_bpe  # noqa: E402
+from pocketgpt.cobpe_model import CoBPELanguageModel  # noqa: E402
+from pocketgpt.hf_export import bytes_to_unicode, to_gpt2, to_hf_tokenizer  # noqa: E402
+from pocketgpt.tokenizer import ByteTokenizer  # noqa: E402
+from pocketgpt.transformer import TransformerLanguageModel  # noqa: E402
 
 TRICKY = "Hi, it's 2026!\tsnake_case  x\n\n*MOT:\twhat's that?  Café 漢字 🙂\n"
 

@@ -7,13 +7,13 @@ from torch import nn
 
 from scripts.sample import load_model
 from scripts.train import build_model
-from tinylm.cached_generate import generate_cached
-from tinylm.checkpoint import load_checkpoint, save_checkpoint
-from tinylm.cobpe import train_cobpe
-from tinylm.cobpe_model import CoBPELanguageModel
-from tinylm.layer_norm import LayerNorm
-from tinylm.quantize import Int8Embedding, Int8Linear, model_bytes, quantize_model, quantize_rows
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.cached_generate import generate_cached
+from pocketgpt.checkpoint import load_checkpoint, save_checkpoint
+from pocketgpt.cobpe import train_cobpe
+from pocketgpt.cobpe_model import CoBPELanguageModel
+from pocketgpt.layer_norm import LayerNorm
+from pocketgpt.quantize import Int8Embedding, Int8Linear, model_bytes, quantize_model, quantize_rows
+from pocketgpt.transformer import TransformerLanguageModel
 
 CPU = torch.device("cpu")
 

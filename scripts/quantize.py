@@ -21,10 +21,10 @@ import torch
 
 from scripts.sample import load_model
 from scripts.train import evaluate_every_position, pick_device
-from tinylm.blimp import load_pairs, score_pairs
-from tinylm.checkpoint import load_checkpoint, save_checkpoint
-from tinylm.data import load_token_ids, position_byte_lengths
-from tinylm.quantize import model_bytes, quantize_model
+from pocketgpt.blimp import load_pairs, score_pairs
+from pocketgpt.checkpoint import load_checkpoint, save_checkpoint
+from pocketgpt.data import load_token_ids, position_byte_lengths
+from pocketgpt.quantize import model_bytes, quantize_model
 
 
 def main() -> None:

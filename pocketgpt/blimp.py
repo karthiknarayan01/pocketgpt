@@ -30,8 +30,8 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from tinylm.cobpe_model import CoBPELanguageModel
-from tinylm.tokenizer import ByteTokenizer
+from pocketgpt.cobpe_model import CoBPELanguageModel
+from pocketgpt.tokenizer import ByteTokenizer
 
 # What the model sees before each sentence. A newline is how every line
 # starts in the training text, so the first byte of the sentence gets scored

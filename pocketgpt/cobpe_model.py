@@ -27,9 +27,9 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from tinylm.kv_cache import KVCache
-from tinylm.modifiers import ModifierEmbedding, ModifierHead
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.kv_cache import KVCache
+from pocketgpt.modifiers import ModifierEmbedding, ModifierHead
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 class CoBPELanguageModel(nn.Module):
@@ -118,7 +118,7 @@ def generate_rows(
 ) -> torch.Tensor:
     """Add `max_new_positions` sampled positions to each sequence in `prompt_rows`.
 
-    The same loop as tinylm.generate.generate, with one more step. For
+    The same loop as pocketgpt.generate.generate, with one more step. For
     each new position:
         1. Run the model on the last context_length positions.
         2. Draw the base from the scores at the last position.

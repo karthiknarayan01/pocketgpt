@@ -1,8 +1,8 @@
 import torch
 
 from scripts.train import evaluate_every_position
-from tinylm.transformer import TransformerLanguageModel
-from tinylm.bigram import BigramLanguageModel
+from pocketgpt.transformer import TransformerLanguageModel
+from pocketgpt.bigram import BigramLanguageModel
 
 
 def test_bigram_scoring_matches_scoring_everything_at_once():

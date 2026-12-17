@@ -2,8 +2,8 @@ import pytest
 import torch
 from torch import nn
 
-from tinylm.transformer import TransformerLanguageModel
-from tinylm.layer_norm import LayerNorm
+from pocketgpt.transformer import TransformerLanguageModel
+from pocketgpt.layer_norm import LayerNorm
 
 
 def test_worked_example():

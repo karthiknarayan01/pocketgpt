@@ -4,11 +4,11 @@ import pytest
 import torch
 
 from scripts.train import evaluate_every_position
-from tinylm.data import position_byte_lengths
-from tinylm.blimp import MinimalPair, score_pairs
-from tinylm.bpe import BPETokenizer, train_bpe
-from tinylm.tokenizer import ByteTokenizer, load_tokenizer
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.data import position_byte_lengths
+from pocketgpt.blimp import MinimalPair, score_pairs
+from pocketgpt.bpe import BPETokenizer, train_bpe
+from pocketgpt.tokenizer import ByteTokenizer, load_tokenizer
+from pocketgpt.transformer import TransformerLanguageModel
 
 CPU = torch.device("cpu")
 

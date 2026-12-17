@@ -9,7 +9,7 @@ Then, from another terminal:
     curl localhost:8000/generate -d '{"prompt": "The ", "max_tokens": 50, "stream": false}'
     curl localhost:8000/stats
 
-See tinylm/server.py for how it works.
+See pocketgpt/server.py for how it works.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import argparse
 
 from scripts.sample import load_model
 from scripts.train import pick_device
-from tinylm.server import BatchingEngine, make_server
+from pocketgpt.server import BatchingEngine, make_server
 
 
 def main() -> None:

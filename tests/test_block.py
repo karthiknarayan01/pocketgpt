@@ -1,7 +1,7 @@
 import pytest
 import torch
 
-from tinylm.block import TransformerBlock
+from pocketgpt.block import TransformerBlock
 
 
 def test_a_block_keeps_the_shape_so_blocks_can_be_stacked():

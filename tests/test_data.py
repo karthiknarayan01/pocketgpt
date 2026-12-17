@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from tinylm.data import load_token_ids, sample_batch, split_train_val
-from tinylm.tokenizer import ByteTokenizer
+from pocketgpt.data import load_token_ids, sample_batch, split_train_val
+from pocketgpt.tokenizer import ByteTokenizer
 
 
 def test_load_token_ids_reads_utf8_bytes(tmp_path):

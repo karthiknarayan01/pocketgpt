@@ -1,9 +1,9 @@
 """Writing text with a KV cache: run the prompt once, then one new position per step.
 
-This gives the same text as tinylm.generate.generate (and generate_rows for
+This gives the same text as pocketgpt.generate.generate (and generate_rows for
 CoBPE) as long as everything fits in the window: the prompt plus the new
 tokens, at most context_length positions. It's just much less work. See
-tinylm/kv_cache.py for why.
+pocketgpt/kv_cache.py for why.
 
 Past the window, the two differ, and the reason is the position vectors.
 The plain loop slides the window by one each step. The token that was at
@@ -28,7 +28,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from tinylm.cobpe_model import CoBPELanguageModel, draw, draw_row
+from pocketgpt.cobpe_model import CoBPELanguageModel, draw, draw_row
 
 
 @torch.no_grad()

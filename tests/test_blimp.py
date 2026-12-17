@@ -4,10 +4,10 @@ import math
 import pytest
 import torch
 
-from tinylm.bigram import BigramLanguageModel
-from tinylm.blimp import SENTENCE_PREFIX, MinimalPair, load_pairs, score_pairs, sentence_log_probs
-from tinylm.tokenizer import ByteTokenizer
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.bigram import BigramLanguageModel
+from pocketgpt.blimp import SENTENCE_PREFIX, MinimalPair, load_pairs, score_pairs, sentence_log_probs
+from pocketgpt.tokenizer import ByteTokenizer
+from pocketgpt.transformer import TransformerLanguageModel
 
 TOKENIZER = ByteTokenizer()
 CPU = torch.device("cpu")

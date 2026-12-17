@@ -19,8 +19,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tinylm.bpe import BPETokenizer
-from tinylm.cobpe import load_cobpe
+from pocketgpt.bpe import BPETokenizer
+from pocketgpt.cobpe import load_cobpe
 
 BYTE_VOCAB_SIZE = 256
 

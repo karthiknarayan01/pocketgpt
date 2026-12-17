@@ -1,8 +1,8 @@
 import torch
 
-from tinylm.feed_forward import FeedForward
-from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.feed_forward import FeedForward
+from pocketgpt.multi_head_attention import MultiHeadCausalSelfAttention
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def make_model(dropout):

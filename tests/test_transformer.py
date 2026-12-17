@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def make_model(**overrides):

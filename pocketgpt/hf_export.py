@@ -26,7 +26,7 @@ Three differences to deal with:
    matrices, so they're stacked side by side.
 
 The exported class is WindowedGPT2LMHeadModel, a GPT2LMHeadModel that can
-also score inputs longer than its window. See tinylm/hf_window_model.py.
+also score inputs longer than its window. See pocketgpt/hf_window_model.py.
 Its file goes into the folder, so loading needs trust_remote_code=True.
 BabyLM's pipeline always passes that.
 
@@ -55,16 +55,16 @@ import torch
 from tokenizers import Regex, Tokenizer, decoders, models, pre_tokenizers, processors
 from transformers import GPT2Config, PreTrainedTokenizerFast
 
-from tinylm.bpe import BYTE_TOKENS, CHUNK_PATTERN, BPETokenizer
-from tinylm.hf_window_model import WindowedGPT2LMHeadModel
-from tinylm.positions import LearnedPositionEmbedding
-from tinylm.tokenizer import ByteTokenizer
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.bpe import BYTE_TOKENS, CHUNK_PATTERN, BPETokenizer
+from pocketgpt.hf_window_model import WindowedGPT2LMHeadModel
+from pocketgpt.positions import LearnedPositionEmbedding
+from pocketgpt.tokenizer import ByteTokenizer
+from pocketgpt.transformer import TransformerLanguageModel
 
 BOS_TEXT = "\n"
 
 
-# save_pretrained copies tinylm/hf_window_model.py into the folder, and
+# save_pretrained copies pocketgpt/hf_window_model.py into the folder, and
 # config.json points AutoModelForCausalLM at the class in it.
 WindowedGPT2LMHeadModel.register_for_auto_class("AutoModelForCausalLM")
 

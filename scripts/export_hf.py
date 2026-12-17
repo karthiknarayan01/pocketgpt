@@ -1,17 +1,17 @@
 """Write a checkpoint out as a Hugging Face GPT-2 folder, then check the copy against the original.
 
-    python scripts/export_hf.py --checkpoint runs/12m/best.pt --out hf/tinylm-12m
+    python scripts/export_hf.py --checkpoint runs/12m/best.pt --out hf/pocketgpt-12m
 
 The folder loads with transformers. It carries one small file of model
-code, so that long inputs can be scored (see tinylm/hf_window_model.py):
+code, so that long inputs can be scored (see pocketgpt/hf_window_model.py):
 
     from transformers import AutoModelForCausalLM, AutoTokenizer
-    model = AutoModelForCausalLM.from_pretrained("hf/tinylm-12m", trust_remote_code=True)
-    tokenizer = AutoTokenizer.from_pretrained("hf/tinylm-12m")
+    model = AutoModelForCausalLM.from_pretrained("hf/pocketgpt-12m", trust_remote_code=True)
+    tokenizer = AutoTokenizer.from_pretrained("hf/pocketgpt-12m")
 
 That's what BabyLM's evaluation pipeline and leaderboard expect. See
 scripts/run_babylm_pipeline.sh. Byte and BPE models can be exported. CoBPE
-models can't: see tinylm/hf_export.py.
+models can't: see pocketgpt/hf_export.py.
 
 After saving, the folder is loaded back and compared with the checkpoint:
 the same sentences must give the same token ids and the same scores.
@@ -25,7 +25,7 @@ import torch
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 from scripts.sample import load_model
-from tinylm.hf_export import BOS_TEXT, describe, to_gpt2, to_hf_tokenizer
+from pocketgpt.hf_export import BOS_TEXT, describe, to_gpt2, to_hf_tokenizer
 
 CHECK_SENTENCES = [
     "*CHI:\twhat is that doggie doing?",
