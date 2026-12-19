@@ -27,4 +27,4 @@ scripts/train_12m.sh                             # writes runs/12m/best.pt
 PYTHONPATH=. python scripts/serve.py --checkpoint runs/12m/best.pt   # then open http://localhost:8000
 ```
 
-The model, the tokenizers, the inference stack, the full results and every command are in [ARCHITECTURE.md](ARCHITECTURE.md). The project was built one PR at a time, and each [PR](../../pulls?q=is%3Apr) explains its piece step by step.
+The model, the tokenizers, the inference stack, the full results and every command are in [ARCHITECTURE.md](ARCHITECTURE.md).
