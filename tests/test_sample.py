@@ -4,8 +4,8 @@ import torch
 
 from scripts.sample import load_model
 from scripts.train import build_model
-from tinylm.checkpoint import save_checkpoint
-from tinylm.generate import generate
+from pocketgpt.checkpoint import save_checkpoint
+from pocketgpt.generate import generate
 
 
 def training_settings():

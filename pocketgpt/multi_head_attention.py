@@ -31,7 +31,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from tinylm.kv_cache import LayerCache
+from pocketgpt.kv_cache import LayerCache
 
 
 class MultiHeadCausalSelfAttention(nn.Module):
@@ -84,7 +84,7 @@ class MultiHeadCausalSelfAttention(nn.Module):
             cache: optional keys and values of earlier positions. With it, x
                 holds only the new positions. Their keys and values are
                 added to the cache, and their queries look at everything in
-                it. See tinylm/kv_cache.py.
+                it. See pocketgpt/kv_cache.py.
 
         Returns:
             (B, T, C) one output vector per position of x.

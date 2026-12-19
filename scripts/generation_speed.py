@@ -8,7 +8,7 @@ Speed doesn't depend on what the weights are, so without --checkpoint a
 model of the 12.7M run's shape is built with random weights. Both loops
 start from the same random seed, and the script also checks that they
 write the same tokens inside the first window. Past the window they're
-allowed to differ (see tinylm/cached_generate.py).
+allowed to differ (see pocketgpt/cached_generate.py).
 """
 
 from __future__ import annotations
@@ -20,10 +20,10 @@ import torch
 
 from scripts.sample import load_model
 from scripts.train import pick_device
-from tinylm.cached_generate import generate_cached
-from tinylm.cobpe_model import CoBPELanguageModel, generate_rows
-from tinylm.generate import generate
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.cached_generate import generate_cached
+from pocketgpt.cobpe_model import CoBPELanguageModel, generate_rows
+from pocketgpt.generate import generate
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def main() -> None:

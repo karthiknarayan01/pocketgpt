@@ -15,7 +15,7 @@ import time
 
 import torch
 
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def main() -> None:

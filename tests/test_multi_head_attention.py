@@ -1,8 +1,8 @@
 import pytest
 import torch
 
-from tinylm.attention import CausalSelfAttentionHead
-from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
+from pocketgpt.attention import CausalSelfAttentionHead
+from pocketgpt.multi_head_attention import MultiHeadCausalSelfAttention
 
 
 def make_layer(seed=0, embedding_dim=12, num_heads=3, context_length=10):

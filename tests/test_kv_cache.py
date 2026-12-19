@@ -1,16 +1,16 @@
 import pytest
 import torch
 
-from tinylm.bigram import BigramLanguageModel
-from tinylm.cached_generate import generate_cached
-from tinylm.cobpe import train_cobpe
-from tinylm.cobpe_model import CoBPELanguageModel, generate_rows
-from tinylm.generate import generate, write_text
-from tinylm.kv_cache import KVCache, LayerCache
-from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
-from tinylm.positions import make_position_encoding
-from tinylm.tokenizer import ByteTokenizer
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.bigram import BigramLanguageModel
+from pocketgpt.cached_generate import generate_cached
+from pocketgpt.cobpe import train_cobpe
+from pocketgpt.cobpe_model import CoBPELanguageModel, generate_rows
+from pocketgpt.generate import generate, write_text
+from pocketgpt.kv_cache import KVCache, LayerCache
+from pocketgpt.multi_head_attention import MultiHeadCausalSelfAttention
+from pocketgpt.positions import make_position_encoding
+from pocketgpt.tokenizer import ByteTokenizer
+from pocketgpt.transformer import TransformerLanguageModel
 
 CPU = torch.device("cpu")
 

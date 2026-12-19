@@ -61,7 +61,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from tinylm.bpe import BPETokenizer, train_bpe_on_chunks
+from pocketgpt.bpe import BPETokenizer, train_bpe_on_chunks
 
 PREPOSITIONS = ("by", "at", "of", "to", "in", "on", "with", "for", "from")
 DETERMINERS = ("the", "a", "an", "my", "your", "his", "her", "our", "their", "its")

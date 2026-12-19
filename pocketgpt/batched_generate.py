@@ -1,7 +1,7 @@
 """Writing several sequences at once, each with its own prompt, length and temperature.
 
 One position per step is too little work to keep a processor busy. Most
-of each step is spent reading the weights (see tinylm/quantize.py). With 8
+of each step is spent reading the weights (see pocketgpt/quantize.py). With 8
 sequences side by side, every weight that's read is used 8 times instead
 of once, so 8 tokens come out for nearly the price of 1.
 
@@ -16,7 +16,7 @@ prompts are padded on the left:
 Now every row ends at slot 3, and the next token goes in slot 4 for all of
 them. The cache marks the padded slots, so attention never looks at them,
 and each row's positions count only its real tokens. "Hi" is at position 0,
-exactly as if row 1 had been written alone. See tinylm/kv_cache.py.
+exactly as if row 1 had been written alone. See pocketgpt/kv_cache.py.
 
 Rows can also finish at different times. A finished row is dropped from
 the batch and from the cache, so it costs nothing after that.
@@ -36,7 +36,7 @@ from dataclasses import dataclass
 import torch
 from torch import nn
 
-from tinylm.cached_generate import next_position
+from pocketgpt.cached_generate import next_position
 
 
 @dataclass

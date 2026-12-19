@@ -21,10 +21,10 @@ from collections.abc import Callable
 import torch
 from torch import nn
 
-from tinylm.feed_forward import FeedForward
-from tinylm.kv_cache import LayerCache
-from tinylm.layer_norm import NORM_PLACEMENTS, LayerNorm
-from tinylm.multi_head_attention import MultiHeadCausalSelfAttention
+from pocketgpt.feed_forward import FeedForward
+from pocketgpt.kv_cache import LayerCache
+from pocketgpt.layer_norm import NORM_PLACEMENTS, LayerNorm
+from pocketgpt.multi_head_attention import MultiHeadCausalSelfAttention
 
 
 class TransformerBlock(nn.Module):

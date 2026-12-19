@@ -3,7 +3,7 @@ import math
 import pytest
 import torch
 
-from tinylm.positions import (
+from pocketgpt.positions import (
     LearnedPositionEmbedding,
     SinusoidalPositionEncoding,
     make_position_encoding,

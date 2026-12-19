@@ -5,8 +5,8 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from tinylm.cached_generate import generate_cached
-from tinylm.cobpe_model import CoBPELanguageModel, generate_rows
+from pocketgpt.cached_generate import generate_cached
+from pocketgpt.cobpe_model import CoBPELanguageModel, generate_rows
 
 
 @torch.no_grad()
@@ -75,7 +75,7 @@ def write_text(
     """Encode the prompt, sample `max_new_tokens` more positions, and decode everything.
 
     Transformers use the KV cache unless use_cache is False. See
-    tinylm/cached_generate.py. The bigram model has no attention, so there's
+    pocketgpt/cached_generate.py. The bigram model has no attention, so there's
     nothing to cache, and it always uses the plain loop. A CoBPE model picks
     a base and its modifiers at each position, so without the cache it has
     its own plain loop, generate_rows.

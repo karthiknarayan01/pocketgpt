@@ -18,8 +18,8 @@ import argparse
 import time
 from pathlib import Path
 
-from tinylm.bpe import BPETokenizer, train_bpe
-from tinylm.cobpe import train_cobpe
+from pocketgpt.bpe import BPETokenizer, train_bpe
+from pocketgpt.cobpe import train_cobpe
 
 
 def main() -> None:

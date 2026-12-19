@@ -6,13 +6,13 @@ import urllib.request
 import pytest
 import torch
 
-from tinylm.batched_generate import Request, generate_batch, pad_left
-from tinylm.cached_generate import generate_cached
-from tinylm.cobpe import train_cobpe
-from tinylm.cobpe_model import CoBPELanguageModel
-from tinylm.server import BatchingEngine, iterate, make_server, new_text
-from tinylm.tokenizer import ByteTokenizer
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.batched_generate import Request, generate_batch, pad_left
+from pocketgpt.cached_generate import generate_cached
+from pocketgpt.cobpe import train_cobpe
+from pocketgpt.cobpe_model import CoBPELanguageModel
+from pocketgpt.server import BatchingEngine, iterate, make_server, new_text
+from pocketgpt.tokenizer import ByteTokenizer
+from pocketgpt.transformer import TransformerLanguageModel
 
 GREEDY = 1e-4  # so low that every draw is the top token, which makes batched and single runs comparable
 

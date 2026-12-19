@@ -1,4 +1,4 @@
-from tinylm.tokenizer import ByteTokenizer
+from pocketgpt.tokenizer import ByteTokenizer
 
 
 def test_ascii_is_one_byte_per_character():

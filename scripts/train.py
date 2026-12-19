@@ -15,17 +15,17 @@ import time
 import torch
 from torch import nn
 
-from tinylm.bigram import BigramLanguageModel
-from tinylm.checkpoint import load_checkpoint, save_checkpoint
-from tinylm.cobpe_model import CoBPELanguageModel
-from tinylm.data import load_token_ids, position_byte_lengths, sample_batch, split_train_val
-from tinylm.generate import write_text
-from tinylm.feed_forward import ACTIVATIONS
-from tinylm.layer_norm import NORM_PLACEMENTS
-from tinylm.positions import POSITION_KINDS
-from tinylm.tokenizer import load_tokenizer
-from tinylm.training import SCHEDULES, clip_gradients, learning_rate_at
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.bigram import BigramLanguageModel
+from pocketgpt.checkpoint import load_checkpoint, save_checkpoint
+from pocketgpt.cobpe_model import CoBPELanguageModel
+from pocketgpt.data import load_token_ids, position_byte_lengths, sample_batch, split_train_val
+from pocketgpt.generate import write_text
+from pocketgpt.feed_forward import ACTIVATIONS
+from pocketgpt.layer_norm import NORM_PLACEMENTS
+from pocketgpt.positions import POSITION_KINDS
+from pocketgpt.tokenizer import load_tokenizer
+from pocketgpt.training import SCHEDULES, clip_gradients, learning_rate_at
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def main() -> None:

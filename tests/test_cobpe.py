@@ -1,6 +1,6 @@
 import pytest
 
-from tinylm.cobpe import (
+from pocketgpt.cobpe import (
     BASE_CAP,
     DET,
     DET_CAP,
@@ -15,7 +15,7 @@ from tinylm.cobpe import (
     default_groups,
     train_cobpe,
 )
-from tinylm.tokenizer import load_tokenizer
+from pocketgpt.tokenizer import load_tokenizer
 
 TRICKY = "Hi, it's 2026!\tsnake_case  x\n\n*MOT:\twhat's that?  Café Über 漢字 🙂\n"
 TEXT = "On the table. The cat sat on the mat. In the box, a dog's toy! I don't know.\n" * 30
@@ -152,7 +152,7 @@ def test_encode_flat_holds_the_same_rows(tokenizer):
 
 
 def test_compounds_take_fewer_positions_than_bpe(tokenizer):
-    from tinylm.bpe import BPETokenizer, train_bpe
+    from pocketgpt.bpe import BPETokenizer, train_bpe
 
     bpe = BPETokenizer(train_bpe(TEXT, vocab_size=600))
     assert len(tokenizer.encode(TEXT)) < len(bpe.encode(TEXT))

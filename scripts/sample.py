@@ -15,10 +15,10 @@ import torch
 from torch import nn
 
 from scripts.train import build_model, pick_device
-from tinylm.checkpoint import load_checkpoint
-from tinylm.generate import write_text
-from tinylm.quantize import quantize_model
-from tinylm.tokenizer import tokenizer_from_dict
+from pocketgpt.checkpoint import load_checkpoint
+from pocketgpt.generate import write_text
+from pocketgpt.quantize import quantize_model
+from pocketgpt.tokenizer import tokenizer_from_dict
 
 
 def main() -> None:

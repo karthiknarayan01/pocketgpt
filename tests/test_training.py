@@ -4,7 +4,7 @@ import pytest
 import torch
 from torch import nn
 
-from tinylm.training import clip_gradients, learning_rate_at
+from pocketgpt.training import clip_gradients, learning_rate_at
 
 
 def test_constant_schedule_never_changes():

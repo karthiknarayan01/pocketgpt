@@ -24,7 +24,7 @@ from __future__ import annotations
 import torch
 from torch import nn
 
-from tinylm.loss import next_token_loss
+from pocketgpt.loss import next_token_loss
 
 # How spread out the starting weights are. GPT-2 uses the same number.
 # Small weights mean all the first scores are close to zero, so the model's

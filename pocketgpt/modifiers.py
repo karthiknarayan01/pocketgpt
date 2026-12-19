@@ -1,7 +1,7 @@
 """The two layers CoBPE adds to a transformer: modifier embeddings in, modifier predictions out.
 
 A CoBPE position is a base token plus one value from each of G modifier
-groups (see tinylm/cobpe.py). The transformer itself doesn't change. Only
+groups (see pocketgpt/cobpe.py). The transformer itself doesn't change. Only
 what goes in and what comes out does.
 
 In: the position's vector is the base's embedding plus one embedding per

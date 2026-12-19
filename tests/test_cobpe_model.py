@@ -6,13 +6,13 @@ import torch
 
 from scripts.sample import load_model, saved_tokenizer
 from scripts.train import build_model, evaluate_every_position, uniform_guess_loss
-from tinylm.blimp import MinimalPair, score_pairs, sentence_log_probs
-from tinylm.checkpoint import save_checkpoint
-from tinylm.cobpe import train_cobpe
-from tinylm.cobpe_model import CoBPELanguageModel, generate_rows, pick
-from tinylm.data import load_token_ids, position_byte_lengths, sample_batch
-from tinylm.generate import write_text
-from tinylm.modifiers import ModifierEmbedding, ModifierHead, group_offsets
+from pocketgpt.blimp import MinimalPair, score_pairs, sentence_log_probs
+from pocketgpt.checkpoint import save_checkpoint
+from pocketgpt.cobpe import train_cobpe
+from pocketgpt.cobpe_model import CoBPELanguageModel, generate_rows, pick
+from pocketgpt.data import load_token_ids, position_byte_lengths, sample_batch
+from pocketgpt.generate import write_text
+from pocketgpt.modifiers import ModifierEmbedding, ModifierHead, group_offsets
 
 CPU = torch.device("cpu")
 TEXT = "On the table. The cat sat on the mat. In the box, a dog's toy! I don't know.\n" * 30

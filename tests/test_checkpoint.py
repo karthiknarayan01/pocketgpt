@@ -1,7 +1,7 @@
 import torch
 
-from tinylm.checkpoint import load_checkpoint, save_checkpoint
-from tinylm.transformer import TransformerLanguageModel
+from pocketgpt.checkpoint import load_checkpoint, save_checkpoint
+from pocketgpt.transformer import TransformerLanguageModel
 
 
 def make_model(seed=0):

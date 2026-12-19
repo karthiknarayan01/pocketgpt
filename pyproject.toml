@@ -1,5 +1,5 @@
 [project]
-name = "tinylm"
+name = "pocketgpt"
 version = "0.1.0"
 description = "A decoder-only language model built up from its parts, in PyTorch"
 requires-python = ">=3.10"
@@ -11,10 +11,10 @@ dev = ["pytest>=8"]
 hf = ["transformers>=4.40", "tokenizers>=0.19"]
 
 [tool.setuptools]
-packages = ["tinylm"]
+packages = ["pocketgpt"]
 
 [tool.setuptools.package-data]
-tinylm = ["demo.html"]
+pocketgpt = ["demo.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
